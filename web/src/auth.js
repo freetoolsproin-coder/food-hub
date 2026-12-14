@@ -1,4 +1,5 @@
-const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/+$/, '');
+// In development the API runs on port 4000; in a build it is served from the same site under /api.
+const API_URL = (import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? 'http://localhost:4000' : '')).replace(/\/+$/, '');
 
 async function request(url, options, action) {
   let response;
@@ -6,7 +7,7 @@ async function request(url, options, action) {
     response = await fetch(url, options);
   } catch (error) {
     if (error instanceof TypeError) {
-      throw new Error(`Cannot reach the FoodHub API at ${API_URL}. Start the server with "npm run dev" in the server folder, and check VITE_API_URL if it is running elsewhere.`);
+      throw new Error(`Cannot reach the FoodHub API at ${API_URL || window.location.origin}. Start the server with "npm run dev" in the server folder, and check VITE_API_URL if it is running elsewhere.`);
     }
     throw error;
   }

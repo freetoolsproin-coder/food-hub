@@ -86,3 +86,11 @@ Rules live in `shared/validation.js` and are used by both the web app and the AP
 
 ## Quick start on Windows
 Double-click `start-foodhub.bat` to open the API (port 4000) and web app (port 5173) in two windows; close them to stop.
+
+## Deploy on Vercel (website + API in one project)
+`vercel.json` uses Vercel Services (beta): `web/` is built with Vite and served for every page, and `server/` runs as an Express function for every `/api/...` request.
+1. Import this repository in Vercel (Import Git Repository). Leave Root Directory as the repository root; `vercel.json` sets up both parts.
+2. In Project → Settings → Environment Variables add `ADMIN_EMAIL`, `ADMIN_PASSWORD` (12+ characters) and optionally `ADMIN_NAME`, then redeploy.
+3. In production the web app calls the API at `/api` on the same site, so `VITE_API_URL` is not needed.
+
+Limitation: on Vercel the API saves data to `/tmp`, which is temporary. Sign-ups, orders and dishes added in the admin panel can disappear when the function restarts, and can differ between instances. The admin account is recreated from the environment variables on every start. Connect a database (for example Neon Postgres from the Vercel Marketplace) before real use.

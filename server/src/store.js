@@ -6,7 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { restaurants as seedRestaurants, foods as seedFoods } from '../../shared/catalogue.js';
 
 const serverDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(serverDir, 'data');
+// Vercel functions can only write to /tmp, and /tmp is wiped whenever a function instance
+// restarts, so data saved there is temporary. Use a real database for lasting data.
+export const dataDir = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : process.env.VERCEL ? '/tmp/foodhub-data' : path.join(serverDir, 'data');
 const dataFile = path.join(dataDir, 'db.json');
 
 function freshDatabase() {

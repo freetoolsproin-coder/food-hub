@@ -18,7 +18,9 @@ const { validateSignup, validateLogin, validateNewPassword, validateEmail, norma
 const scrypt = promisify(scryptCallback);
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 'loopback');
+// On Vercel requests arrive through its proxy; trust it so req.ip is the visitor's address
+// (the sign-in limits are counted per visitor, not for everyone at once).
+app.set('trust proxy', process.env.VERCEL ? true : 'loopback');
 app.use(cors());
 app.use(express.json({ limit: '100kb' }));
 
@@ -442,5 +444,9 @@ app.use((error, _req, res, _next) => {
   res.status(500).json({ error: 'Something went wrong on the server' });
 });
 
-const port = process.env.PORT || 4000;
-app.listen(port, () => console.log(`FoodHub API running on http://localhost:${port} (data: ${dataDir})`));
+// Vercel runs the exported app as a function; locally we start a normal server.
+export default app;
+if (!process.env.VERCEL) {
+  const port = process.env.PORT || 4000;
+  app.listen(port, () => console.log(`FoodHub API running on http://localhost:${port} (data: ${dataDir})`));
+}
