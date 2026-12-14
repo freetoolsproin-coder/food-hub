@@ -2,9 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { Package, TrendingUp, Utensils, ShoppingBag, Plus, Pencil, Trash2, Users } from 'lucide-react';
 import { apiRequest } from './auth.js';
 
-const money = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');
+// Whole rupees as ₹249, paise as ₹39.90.
+const money = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', Number(n || 0) % 1 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : {});
 const statuses = ['Order received', 'Accepted', 'Preparing', 'Out for delivery', 'Delivered', 'Cancelled'];
-const emptyDish = { name: '', restaurantId: '', category: '', price: '', veg: true, description: '', image: '', tag: '', available: true };
+const emptyDish = { name: '', restaurantId: '', category: '', price: '', veg: true, description: '', image: '', tag: '', available: true, ingredients: '', addons: [], spiceOptions: false };
+// One order line for the kitchen: "2 × Biryani (Extra raita, Spicy) – “less oil”"
+const describeItem = (i) => {
+  const extras = [...(i.addons || []).map((a) => a.name), i.spice ? `${i.spice} spice` : ''].filter(Boolean);
+  return `${i.qty} × ${i.name}${extras.length ? ` (${extras.join(', ')})` : ''}${i.note ? ` – “${i.note}”` : ''}`;
+};
 
 export default function AdminPanel({ token, restaurants, onCatalogueChange, onAuthExpired }) {
   const [summary, setSummary] = useState(null);
@@ -42,11 +48,14 @@ export default function AdminPanel({ token, restaurants, onCatalogueChange, onAu
 
   function startEdit(food) {
     setEditingId(food.id);
-    setForm({ ...emptyDish, ...food, price: String(food.price), tag: food.tag || '', available: food.available !== false });
+    setForm({ ...emptyDish, ...food, price: String(food.price), tag: food.tag || '', available: food.available !== false, ingredients: (food.ingredients || []).join(', '), addons: (food.addons || []).map((a) => ({ ...a, price: String(a.price) })), spiceOptions: food.spiceOptions === true });
     setMessage(''); setError('');
     document.getElementById('dish-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   function resetForm() { setEditingId(null); setForm(emptyDish); }
+  const setAddon = (index, key) => (event) => setForm({ ...form, addons: form.addons.map((a, i) => (i === index ? { ...a, [key]: event.target.value } : a)) });
+  const addAddon = () => setForm({ ...form, addons: [...form.addons, { name: '', price: '' }] });
+  const removeAddon = (index) => setForm({ ...form, addons: form.addons.filter((_, i) => i !== index) });
 
   async function saveDish(event) {
     event.preventDefault();
@@ -54,6 +63,9 @@ export default function AdminPanel({ token, restaurants, onCatalogueChange, onAu
     const body = {
       name: form.name, restaurantId: form.restaurantId, category: form.category, price: Number(form.price),
       veg: Boolean(form.veg), description: form.description, image: form.image, tag: form.tag, available: Boolean(form.available),
+      ingredients: form.ingredients.split(',').map((x) => x.trim()).filter(Boolean),
+      addons: form.addons.filter((a) => a.name.trim() || String(a.price).trim()).map((a) => ({ ...(a.id ? { id: a.id } : {}), name: a.name, price: a.price === '' ? '' : Number(a.price) })),
+      spiceOptions: Boolean(form.spiceOptions),
     };
     try {
       if (editingId) {
@@ -129,8 +141,22 @@ export default function AdminPanel({ token, restaurants, onCatalogueChange, onAu
           <label className="wide">Description<textarea maxLength="300" value={form.description} onChange={field('description')} placeholder="Short description shown on the menu" /></label>
           <label className="wide">Image URL (optional)<input type="url" value={form.image} onChange={field('image')} placeholder="https://…" /></label>
           <label>Tag (optional)<input maxLength="30" value={form.tag} onChange={field('tag')} placeholder="e.g. Bestseller" /></label>
+          <label className="wide">Ingredients (comma-separated)<input maxLength="1000" value={form.ingredients} onChange={field('ingredients')} placeholder="e.g. Basmati rice, Chicken, Saffron, Mint" /></label>
+          <div className="wide addon-editor">
+            <span className="addon-title">Extras customers can add (optional)</span>
+            {form.addons.map((a, i) => (
+              <div className="addon-row" key={a.id || `new-${i}`}>
+                <input aria-label={`Extra ${i + 1} name`} maxLength="50" value={a.name} onChange={setAddon(i, 'name')} placeholder="e.g. Extra cheese" />
+                <span className="rupee">₹</span>
+                <input aria-label={`Extra ${i + 1} price`} type="number" min="0" max="10000" step="0.01" value={a.price} onChange={setAddon(i, 'price')} placeholder="0" />
+                <button type="button" className="link-btn" onClick={() => removeAddon(i)} aria-label={`Remove extra ${i + 1}`}><Trash2 size={14} /></button>
+              </div>
+            ))}
+            {form.addons.length < 10 && <button type="button" className="link-btn" onClick={addAddon}><Plus size={13} /> Add an extra</button>}
+          </div>
           <div className="checks">
             <label className="check"><input type="checkbox" checked={form.veg} onChange={field('veg')} /> Vegetarian</label>
+            <label className="check"><input type="checkbox" checked={form.spiceOptions} onChange={field('spiceOptions')} /> Customer can choose spice level</label>
             <label className="check"><input type="checkbox" checked={form.available} onChange={field('available')} /> Available to order</label>
           </div>
         </div>
@@ -142,7 +168,7 @@ export default function AdminPanel({ token, restaurants, onCatalogueChange, onAu
         {foods.length === 0 ? <div className="empty">No dishes yet. Add one above.</div> : foods.map((food) => (
           <div className={'admin-dish' + (food.available === false ? ' unavailable' : '')} key={food.id}>
             <img src={food.image} alt="" loading="lazy" />
-            <div><b>{food.name}</b><small>{restaurantName(food.restaurantId)} · {food.category} · {food.veg ? 'Veg' : 'Non-veg'}{food.available === false ? ' · Hidden' : ''}</small></div>
+            <div><b>{food.name}</b><small>{restaurantName(food.restaurantId)} · {food.category} · {food.veg ? 'Veg' : 'Non-veg'}{food.addons?.length ? ` · ${food.addons.length} extras` : ''}{food.available === false ? ' · Hidden' : ''}</small></div>
             <form className="price-edit" onSubmit={(e) => { e.preventDefault(); const price = Number(new FormData(e.currentTarget).get('price')); if (price !== food.price) quickUpdate(food, { price }, `Price of “${food.name}” set to ${money(price)}.`); }}>
               <span>₹</span><input name="price" type="number" min="0.01" max="100000" step="0.01" defaultValue={food.price} key={food.price} aria-label={`Price of ${food.name}`} />
             </form>
@@ -161,7 +187,7 @@ export default function AdminPanel({ token, restaurants, onCatalogueChange, onAu
         <div className="table-head"><h2>Orders <span>{orders.length}</span></h2><span>Saved on the server</span></div>
         {orders.length === 0 ? <div className="empty">No orders yet. Place a test order from the storefront.</div> : orders.map((o) => (
           <div className="admin-order" key={o.id}>
-            <div><b>{o.id}</b><small>{o.customer} · {o.items.map((i) => `${i.qty} × ${i.name}`).join(', ')} · {new Date(o.createdAt).toLocaleString('en-IN')}</small></div>
+            <div><b>{o.id}</b><small>{o.customer} · {o.items.map(describeItem).join(' | ')} · {new Date(o.createdAt).toLocaleString('en-IN')}{o.coupon ? ` · Coupon ${o.coupon} (−${money(o.discount)})` : ''}</small></div>
             <b>{money(o.total)}</b>
             <select value={o.status} onChange={(e) => updateStatus(o.id, e.target.value)}>{statuses.map((s) => <option key={s}>{s}</option>)}</select>
           </div>

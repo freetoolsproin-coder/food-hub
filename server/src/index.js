@@ -14,6 +14,7 @@ try {
 
 const { db, save, dataDir } = await import('./store.js');
 const { validateSignup, validateLogin, validateNewPassword, validateEmail, normalizeEmail } = await import('../../shared/validation.js');
+const { SPICE_LEVELS, NOTE_MAX, computeBill, unitPrice } = await import('../../shared/pricing.js');
 
 const scrypt = promisify(scryptCallback);
 const app = express();
@@ -218,6 +219,39 @@ function validateFood(input, existing = {}) {
     if (tag.length > 30) errors.push('Tag can be at most 30 characters');
     if (tag) food.tag = tag; else delete food.tag;
   }
+  if (required || has('ingredients')) {
+    // Accepts a list or one comma-separated string.
+    const raw = Array.isArray(input.ingredients) ? input.ingredients : typeof input.ingredients === 'string' ? input.ingredients.split(',') : input.ingredients == null ? [] : null;
+    if (!raw) errors.push('Ingredients must be a list');
+    else {
+      const ingredients = raw.map((item) => cleanText(item, 40)).filter(Boolean);
+      if (ingredients.length > 25) errors.push('Add at most 25 ingredients');
+      if (ingredients.some((item) => item.length > 40)) errors.push('Each ingredient can be at most 40 characters');
+      food.ingredients = [...new Set(ingredients)];
+    }
+  }
+  if (required || has('addons')) {
+    const raw = input.addons == null ? [] : input.addons;
+    if (!Array.isArray(raw) || raw.length > 10) errors.push('Add at most 10 extras');
+    else {
+      const addons = [];
+      raw.forEach((addon, index) => {
+        const name = cleanText(addon?.name, 50);
+        const price = Number(addon?.price);
+        if (name.length < 2 || name.length > 50) errors.push(`Extra ${index + 1}: name must be 2-50 characters`);
+        if (addon?.price === '' || !Number.isFinite(price) || price < 0 || price > 10000 || Math.abs(Math.round(price * 100) - price * 100) > 1e-6) errors.push(`Extra ${index + 1}: price must be ₹0-₹10,000 with at most 2 decimals`);
+        const id = typeof addon?.id === 'string' && /^[\w-]{1,20}$/.test(addon.id) ? addon.id : `a${randomBytes(3).toString('hex')}`;
+        addons.push({ id, name, price: Math.round(price * 100) / 100 });
+      });
+      if (new Set(addons.map((a) => a.name.toLowerCase())).size !== addons.length) errors.push('Each extra needs a different name');
+      if (new Set(addons.map((a) => a.id)).size !== addons.length) addons.forEach((a, i) => { a.id = `a${i + 1}`; });
+      food.addons = addons;
+    }
+  }
+  if (required || has('spiceOptions')) {
+    if (input.spiceOptions !== undefined && typeof input.spiceOptions !== 'boolean') errors.push('Spice choice must be true or false');
+    food.spiceOptions = input.spiceOptions === true;
+  }
   if (has('available')) {
     if (typeof input.available !== 'boolean') errors.push('Availability must be true or false');
     food.available = input.available;
@@ -354,7 +388,7 @@ app.get('/api/location/reverse', async (req, res) => {
 
 // ---------- orders ----------
 app.post('/api/orders', requireAuth, (req, res) => {
-  const { items, address, paymentMethod } = req.body;
+  const { items, address, paymentMethod, couponCode } = req.body || {};
   if (!Array.isArray(items) || !items.length || items.length > 50 || typeof address !== 'string' || !address.trim() || address.length > 500) {
     return res.status(400).json({ error: 'Items and delivery address are required' });
   }
@@ -364,9 +398,26 @@ app.post('/api/orders', requireAuth, (req, res) => {
     if (!food || !Number.isInteger(item.qty) || item.qty < 1 || item.qty > 99) {
       return res.status(400).json({ error: 'Order contains an unavailable menu item or invalid quantity. Please review your cart.' });
     }
-    orderItems.push({ id: food.id, name: food.name, qty: item.qty, price: food.price });
+    const addonIds = item.addons == null ? [] : item.addons;
+    const known = food.addons || [];
+    if (!Array.isArray(addonIds) || addonIds.length > 10 || addonIds.some((id) => !known.some((a) => a.id === id)) || new Set(addonIds).size !== addonIds.length) {
+      return res.status(400).json({ error: `Some extras for “${food.name}” are no longer available. Please remove it from your cart and add it again.` });
+    }
+    const spice = item.spice ? String(item.spice) : '';
+    if (spice && (!food.spiceOptions || !SPICE_LEVELS.includes(spice))) return res.status(400).json({ error: `Choose a valid spice level for “${food.name}”` });
+    if (item.note != null && (typeof item.note !== 'string' || item.note.length > NOTE_MAX)) return res.status(400).json({ error: `Cooking notes can be at most ${NOTE_MAX} characters` });
+    const note = (item.note || '').trim();
+    orderItems.push({
+      id: food.id, name: food.name, qty: item.qty, price: unitPrice(food, addonIds),
+      ...(addonIds.length ? { addons: known.filter((a) => addonIds.includes(a.id)).map(({ name, price }) => ({ name, price })) } : {}),
+      ...(spice ? { spice } : {}),
+      ...(note ? { note } : {}),
+    });
   }
   const subtotal = orderItems.reduce((sum, item) => sum + item.price * item.qty, 0);
+  const code = typeof couponCode === 'string' ? couponCode.trim() : '';
+  const bill = computeBill(subtotal, code);
+  if (code && bill.couponError) return res.status(400).json({ error: bill.couponError, fields: { coupon: bill.couponError } });
   const order = {
     id: `FH${Date.now().toString().slice(-7)}${randomBytes(1).toString('hex').toUpperCase()}`,
     items: orderItems,
@@ -374,7 +425,12 @@ app.post('/api/orders', requireAuth, (req, res) => {
     userId: req.user.id,
     address: address.trim(),
     paymentMethod: cleanText(paymentMethod, 40) || 'Pay on delivery',
-    total: Math.round((subtotal + 25 + subtotal * 0.05) * 100) / 100,
+    subtotal: bill.subtotal,
+    discount: bill.discount,
+    delivery: bill.delivery,
+    tax: bill.tax,
+    ...(bill.coupon ? { coupon: bill.coupon } : {}),
+    total: bill.total,
     status: 'Order received',
     createdAt: new Date().toISOString(),
   };

@@ -94,3 +94,8 @@ Double-click `start-foodhub.bat` to open the API (port 4000) and web app (port 5
 3. In production the web app calls the API at `/api` on the same site, so `VITE_API_URL` is not needed.
 
 Limitation: on Vercel the API saves data to `/tmp`, which is temporary. Sign-ups, orders and dishes added in the admin panel can disappear when the function restarts, and can differ between instances. The admin account is recreated from the environment variables on every start. Connect a database (for example Neon Postgres from the Vercel Marketplace) before real use.
+
+## Ingredients, extras and coupons
+- Each dish can have `ingredients`, paid `addons` (extras such as "Extra cheese +₹60") and `spiceOptions` (customer picks Mild / Medium / Spicy). Edit them in the admin dish form. Sample values for the starter dishes are in `shared/catalogue.js`.
+- Customers choose extras, a spice level and a cooking note on the dish page. The same dish with different choices becomes its own cart line.
+- Coupon codes and all pricing rules (delivery ₹25, 5% tax on the discounted item total) are in `shared/pricing.js`, used by both the web app and the API. The API recalculates every price and checks the coupon when an order is placed. Current codes: `WELCOME50` (₹50 off above ₹199), `FOODHUB20` (20% off up to ₹100 above ₹299), `FREEDEL` (free delivery above ₹149). Edit `COUPONS` there to change them.
