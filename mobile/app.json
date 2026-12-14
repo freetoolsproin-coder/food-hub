@@ -1,0 +1,26 @@
+{
+  "expo": {
+    "name": "FoodHub",
+    "slug": "foodhub",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#fffaf5"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "in.foodhub.app"
+    },
+    "android": {
+      "package": "in.foodhub.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#fc8019"
+      }
+    },
+    "plugins": [
+      "expo-asset",
+      "expo-font"
+    ]
+  }
+}

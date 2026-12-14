@@ -1,0 +1,7 @@
+{
+  "name": "foodhub-marketplace",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": ["web", "server"],
+  "scripts": {"dev:web": "npm --workspace web run dev", "dev:server": "npm --workspace server run dev"}
+}
