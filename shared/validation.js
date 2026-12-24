@@ -1,17 +1,30 @@
-// Account validation rules shared by the API (server/src/index.js) and the web app,
-// so the browser and the server always agree. Each function returns an error message,
-// or '' when the value is valid.
+// Account rules shared by the API and the web app, so the browser and the server always agree.
+// The mobile number is the username and is unique across every login (customer, hotel, super admin).
+// The password is a 6-digit PIN. Each validate function returns an error message, or '' when valid.
 
-export const PASSWORD_MIN = 8;
-export const PASSWORD_MAX = 128;
+export const PIN_LENGTH = 6;
 
-export function normalizeEmail(value) {
-  return typeof value === 'string' ? value.trim().toLowerCase() : '';
+// Accepts "98765 43210", "+91 98765-43210" or "098765 43210" and returns "9876543210".
+export function normalizeMobile(value) {
+  let digits = String(value ?? '').replace(/[\s()-]/g, '');
+  if (digits.startsWith('+91')) digits = digits.slice(3);
+  else if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
+  else if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
+  return digits;
 }
 
-export function validateName(value) {
+export function validateMobile(value) {
+  const mobile = normalizeMobile(value);
+  if (!mobile) return 'Enter your mobile number';
+  if (!/^\d+$/.test(mobile)) return 'Mobile number can only contain digits';
+  if (mobile.length !== 10) return 'Mobile number must be 10 digits';
+  if (!/^[6-9]/.test(mobile)) return 'Mobile number must start with 6, 7, 8 or 9';
+  return '';
+}
+
+export function validateName(value, label = 'name') {
   const name = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
-  if (!name) return 'Enter your full name';
+  if (!name) return `Enter the ${label}`;
   if (name.length < 2) return 'Name must be at least 2 characters';
   if (name.length > 100) return 'Name can be at most 100 characters';
   if (!/\p{L}/u.test(name)) return 'Name must contain letters';
@@ -19,52 +32,41 @@ export function validateName(value) {
   return '';
 }
 
-export function validateEmail(value) {
-  const email = normalizeEmail(value);
-  if (!email) return 'Enter your email address';
-  if (email.length > 254) return 'Email address is too long';
-  const [local, domain, extra] = email.split('@');
-  const domainOk = domain && /^(?!-)[a-z0-9-]+(\.(?!-)[a-z0-9-]+)*\.[a-z]{2,}$/.test(domain) && !/-\./.test(domain);
-  const localOk = local && local.length <= 64 && /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)
-    && !local.startsWith('.') && !local.endsWith('.') && !local.includes('..');
-  if (extra !== undefined || !localOk || !domainOk) return 'Enter a valid email address, like name@example.com';
+// Signing in only checks the shape, so the message never hints at why a PIN is wrong.
+export function validatePin(value) {
+  const pin = typeof value === 'string' ? value : '';
+  if (!pin) return 'Enter the 6-digit password';
+  if (!/^\d{6}$/.test(pin)) return 'Password must be exactly 6 digits';
   return '';
 }
 
-// For sign-up and password reset. Sign-in only checks that a password was entered,
-// so accounts created under older rules can still sign in.
-export function validateNewPassword(password, { email = '', name = '' } = {}) {
-  if (typeof password !== 'string' || !password) return 'Enter a password';
-  if (password.length < PASSWORD_MIN) return `Password must be at least ${PASSWORD_MIN} characters`;
-  if (password.length > PASSWORD_MAX) return `Password can be at most ${PASSWORD_MAX} characters`;
-  if (password.trim() !== password) return 'Password cannot start or end with a space';
-  if (!/\p{L}/u.test(password) || !/\d/.test(password)) return 'Password must include at least one letter and one number';
-  if (/^(.)\1+$/.test(password)) return 'Password cannot be one repeated character';
-  const lower = password.toLowerCase();
-  const emailName = normalizeEmail(email).split('@')[0];
-  if ((emailName.length >= 3 && lower.includes(emailName)) || lower === normalizeEmail(email)) return 'Password cannot contain your email address';
-  const firstName = (name || '').trim().split(/\s+/)[0]?.toLowerCase() || '';
-  if (firstName.length >= 3 && lower === firstName + lower.slice(firstName.length) && /^\d*$/.test(lower.slice(firstName.length))) return 'Password is too easy to guess. Avoid using just your name';
-  if (['password1', 'password123', '12345678a', 'qwerty123', 'abc12345', 'welcome1', 'admin123'].includes(lower)) return 'This password is too common. Choose another';
+// Choosing a new PIN also refuses the ones people guess first.
+export function validateNewPin(value, mobile = '') {
+  const shape = validatePin(value);
+  if (shape) return shape;
+  if (/^(\d)\1{5}$/.test(value)) return 'Choose a password that is not one repeated digit';
+  if ('01234567890'.includes(value) || '09876543210'.includes(value)) return 'Choose a password that is not a simple sequence';
+  if (/^(\d\d)\1\1$/.test(value) || /^(\d{3})\1$/.test(value)) return 'Choose a password that is not a repeated pattern';
+  if (mobile && normalizeMobile(mobile).includes(value)) return 'Password cannot be part of your mobile number';
   return '';
 }
 
-export function validateSignup({ name, email, password }) {
+export function validateSignup({ name, mobile, pin }) {
   const errors = {};
   const nameError = validateName(name);
-  const emailError = validateEmail(email);
-  const passwordError = validateNewPassword(password, { email, name });
+  const mobileError = validateMobile(mobile);
+  const pinError = validateNewPin(pin, mobile);
   if (nameError) errors.name = nameError;
-  if (emailError) errors.email = emailError;
-  if (passwordError) errors.password = passwordError;
+  if (mobileError) errors.mobile = mobileError;
+  if (pinError) errors.pin = pinError;
   return errors;
 }
 
-export function validateLogin({ email, password }) {
+export function validateLogin({ mobile, pin }) {
   const errors = {};
-  const emailError = validateEmail(email);
-  if (emailError) errors.email = emailError;
-  if (typeof password !== 'string' || !password) errors.password = 'Enter your password';
-  else if (password.length > PASSWORD_MAX) errors.password = 'Email or password is incorrect';
+  const mobileError = validateMobile(mobile);
+  const pinError = validatePin(pin);
+  if (mobileError) errors.mobile = mobileError;
+  if (pinError) errors.pin = pinError;
   return errors;
 }

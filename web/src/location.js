@@ -1,4 +1,4 @@
-const API_URL = (import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? 'http://localhost:4000' : '')).replace(/\/+$/, '');
+import { apiRequest } from './auth.js';
 
 function getCoordinates() {
   return new Promise((resolve, reject) => {
@@ -25,10 +25,5 @@ function getCoordinates() {
 export async function getCurrentLocation() {
   const { latitude, longitude } = await getCoordinates();
   const params = new URLSearchParams({ lat: String(latitude), lon: String(longitude) });
-  const response = await fetch(`${API_URL}/api/location/reverse?${params}`);
-  const result = await response.json();
-  if (!response.ok) {
-    throw new Error(result.error || 'Could not look up your location. Please try again.');
-  }
-  return result;
+  return apiRequest(`/location/reverse?${params}`);
 }

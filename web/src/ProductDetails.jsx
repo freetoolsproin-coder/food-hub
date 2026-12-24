@@ -14,12 +14,12 @@ function MiniCard({ food, qty, onOpen, onAdd }) {
   return (
     <article className="dish-mini">
       <button className="dish-mini-open" onClick={() => onOpen(food.id)} aria-label={`View ${food.name}`}>
-        <SafeImage src={food.image} alt="" loading="lazy" />
+        <SafeImage src={food.image} name={food.name} loading="lazy" />
         <span className="dish-mini-name"><VegMark veg={food.veg} />{food.name}</span>
       </button>
       <div className="dish-mini-bottom">
         <b>{money(food.price)}</b>
-        <button className="add" onClick={() => onAdd(food.id, 1)}>{qty ? `${qty} IN CART` : 'ADD'} <Plus size={13} /></button>
+        <button className="add" disabled={food.soldOut} onClick={() => onAdd(food.id, 1)}>{food.soldOut ? 'Sold out' : qty ? `${qty} IN CART` : 'ADD'} <Plus size={13} /></button>
       </div>
     </article>
   );
@@ -31,9 +31,7 @@ export default function ProductDetails({ dishId, foods, restaurants, cart, loadi
   const [spice, setSpice] = useState('');
   const [note, setNote] = useState('');
   const [qty, setQty] = useState(1);
-  const [added, setAdded] = useState('');
-  useEffect(() => { window.scrollTo({ top: 0 }); setPicked([]); setSpice(''); setNote(''); setQty(1); setAdded(''); }, [dishId]);
-  useEffect(() => { if (!added) return undefined; const t = setTimeout(() => setAdded(''), 3500); return () => clearTimeout(t); }, [added]);
+  useEffect(() => { window.scrollTo({ top: 0 }); setPicked([]); setSpice(''); setNote(''); setQty(1); }, [dishId]);
 
   if (!food) {
     return (
@@ -58,15 +56,15 @@ export default function ProductDetails({ dishId, foods, restaurants, cart, loadi
   const toggle = (id) => setPicked((current) => (current.includes(id) ? current.filter((x) => x !== id) : [...current, id]));
   function add() {
     onAddToCart(food.id, { addons: picked, spice, note }, qty);
-    setAdded(`${qty} × ${food.name} added to your cart`);
-    setQty(1);
+        setQty(1);
   }
   const sameRestaurant = foods.filter((f) => f.restaurantId === food.restaurantId && f.id !== food.id).slice(0, 4);
   const similar = foods.filter((f) => f.category === food.category && f.id !== food.id && f.restaurantId !== food.restaurantId).slice(0, 4);
   const facts = [
+    ['Item number', food.code],
     ['Category', food.category],
     ['Type', food.veg ? 'Vegetarian' : 'Non-vegetarian'],
-    ['Restaurant', restaurant?.name || '—'],
+    ['Restaurant', restaurant?.name || ''],
     ['Delivery time', restaurant?.time || '30–40 min'],
     ['Extras available', addons.length ? `${addons.length} option${addons.length > 1 ? 's' : ''}` : 'None'],
   ];
@@ -94,7 +92,7 @@ export default function ProductDetails({ dishId, foods, restaurants, cart, loadi
             {restaurant && <span><Store size={14} /> {restaurant.name}</span>}
             {restaurant?.time && <span><Clock size={14} /> {restaurant.time}</span>}
           </div>
-          <p className="dish-desc">{food.description || 'Freshly prepared to order by our partner kitchen.'}</p>
+          <p className="dish-desc">{food.description || 'Freshly prepared to order in our kitchen.'}</p>
 
           {ingredients.length > 0 && (
             <div className="dish-ingredients">
@@ -138,7 +136,7 @@ export default function ProductDetails({ dishId, foods, restaurants, cart, loadi
             <div>
               <small>{picked.length ? `${money(food.price)} + extras` : 'Price'}</small>
               <b className="dish-price">{money(each * qty)}</b>
-              <small>{qty > 1 ? `${money(each)} each · ` : ''}Taxes added at checkout</small>
+              <small>{qty > 1 ? `${money(each)} each` : food.left ? `Only ${food.left} left` : ''}</small>
             </div>
             <div className="dish-actions">
               <div className="qty big">
@@ -146,11 +144,11 @@ export default function ProductDetails({ dishId, foods, restaurants, cart, loadi
                 <b aria-live="polite">{qty}</b>
                 <button onClick={() => setQty((n) => Math.min(20, n + 1))} aria-label="One more"><Plus size={16} /></button>
               </div>
-              <button className="primary" onClick={add}>Add to cart <Plus size={16} /></button>
+              <button className="primary" onClick={add} disabled={food.soldOut}>{food.soldOut ? 'Sold out' : <>Add to cart <Plus size={16} /></>}</button>
             </div>
-            {(added || inCart > 0) && (
+            {inCart > 0 && (
               <div className="dish-incart" role="status">
-                <span><Check size={14} /> {added || `${inCart} in your cart`}</span>
+                <span><Check size={14} /> {`${inCart} in your cart`}</span>
                 <button className="link-btn" onClick={onViewCart}><ShoppingBag size={14} /> View cart</button>
               </div>
             )}
@@ -158,7 +156,7 @@ export default function ProductDetails({ dishId, foods, restaurants, cart, loadi
 
           {restaurant && (
             <div className="dish-restaurant">
-              <img src={restaurant.image} alt="" />
+              <SafeImage src={restaurant.image} name={restaurant.name} />
               <div>
                 <b>{restaurant.name}</b>
                 <small>{restaurant.cuisine}</small>

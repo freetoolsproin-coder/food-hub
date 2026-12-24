@@ -1,0 +1,57 @@
+// Sales figures for a hotel (or all hotels) between two Indian dates, both included.
+import { db, orders } from './store.js';
+import { isSale, isVoid } from './orders.js';
+import { addDays, istHour, round2 } from '../../shared/pricing.js';
+
+const inRange = (o, hotelId, from, to) => (!hotelId || o.hotelId === hotelId) && o.date >= from && o.date <= to;
+
+function totalsOf(list) {
+  const sales = list.filter(isSale);
+  const sum = (key) => round2(sales.reduce((s, o) => s + (o[key] || 0), 0));
+  return {
+    sales: sum('total'), bills: sales.length, average: sales.length ? round2(sum('total') / sales.length) : 0,
+    discount: sum('discount'), tax: sum('tax'), taxable: sum('taxable'), cgst: sum('cgst'), sgst: sum('sgst'), delivery: sum('delivery'), roundOff: sum('roundOff'),
+    itemsSold: sales.reduce((s, o) => s + o.items.reduce((n, i) => n + i.qty, 0), 0),
+    cancelled: list.filter(isVoid).length, cancelledAmount: round2(list.filter(isVoid).reduce((s, o) => s + o.total, 0)),
+  };
+}
+
+export function salesReport(hotelId, from, to) {
+  const list = orders.filter((o) => inRange(o, hotelId, from, to));
+  const sales = list.filter(isSale);
+  const items = new Map();
+  const group = (pick) => {
+    const map = new Map();
+    for (const o of sales) for (const [name, amount] of pick(o)) {
+      const g = map.get(name) || { name, bills: 0, amount: 0 };
+      g.bills += 1; g.amount = round2(g.amount + amount); map.set(name, g);
+    }
+    return [...map.values()].sort((a, b) => b.amount - a.amount);
+  };
+  const hours = Array.from({ length: 24 }, (_, hour) => ({ hour, bills: 0, amount: 0 }));
+  const days = new Map();
+  for (let d = from; d <= to; d = addDays(d, 1)) days.set(d, { date: d, bills: 0, amount: 0 });
+  for (const o of sales) {
+    const hour = istHour(o.createdAt);
+    hours[hour].bills += 1; hours[hour].amount = round2(hours[hour].amount + o.total);
+    const day = days.get(o.date); day.bills += 1; day.amount = round2(day.amount + o.total);
+    for (const line of o.items) {
+      let item = items.get(line.id);
+      if (!item) items.set(line.id, (item = { id: line.id, code: line.code, name: line.name, category: line.category, qty: 0, amount: 0, hours: Array(24).fill(0) }));
+      item.name = line.name;
+      item.qty += line.qty; item.amount = round2(item.amount + line.price * line.qty); item.hours[hour] += line.qty;
+    }
+  }
+  const length = days.size;
+  return {
+    from, to,
+    totals: totalsOf(list),
+    previous: totalsOf(orders.filter((o) => inRange(o, hotelId, addDays(from, -length), addDays(from, -1)))),
+    items: [...items.values()].sort((a, b) => b.qty - a.qty || b.amount - a.amount),
+    unsold: db.foods.filter((f) => (!hotelId || f.restaurantId === hotelId) && f.available !== false && !items.has(f.id)).map(({ id, code, name, category, price }) => ({ id, code, name, category, price })),
+    hours, days: [...days.values()],
+    payments: group((o) => (o.payments?.length ? o.payments.map((p) => [p.mode, p.amount]) : [['Not collected yet', o.total]])),
+    types: group((o) => [[`${o.type}${o.channel === 'online' ? ' (online)' : ''}`, o.total]]),
+    staff: group((o) => [[o.billedBy || 'Online orders', o.total]]),
+  };
+}

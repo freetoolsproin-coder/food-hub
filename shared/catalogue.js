@@ -1,9 +1,12 @@
 // Menu of Mahalaxmi Tiffin Centre (pure veg), copied from the printed menu card.
 // Prices are in rupees. Photos are representative stock photos: replace them from the
 // admin panel with real photos of each dish.
-// Bump CATALOGUE_VERSION when this file changes to replace the menu saved by the API
-// (server/data/db.json). Users and orders are kept.
-export const CATALOGUE_VERSION = 2;
+// The 52 dishes in `menu` are the printed menu card. The dishes in `added` are common
+// tiffin-centre items with SAMPLE prices, so they start hidden: set the price and turn on the
+// ones the hotel really sells in Hotel login > Menu.
+// To add dishes for hotels that already run the app: raise CATALOGUE_VERSION and put the new
+// dishes in a list with that version. Prices and edits already saved are never overwritten.
+export const CATALOGUE_VERSION = 3;
 
 const photo = (id) => `https://images.unsplash.com/photo-${id}?w=800`;
 const IMG = {
@@ -102,10 +105,103 @@ const menu = {
   ],
 };
 
-export const foods = Object.entries(menu).flatMap(([category, items]) => items.map(([id, name, price, image, description, ingredients, addons]) => ({
+// Added in version 3: [id, name, price, image, description, ingredients, extras]. No image = a letter tile.
+const chutney = [freeSides[0]];
+const added = {
+  Meals: [
+    ['mini-meals', 'Mini Meals', 80, IMG.thali, 'A lighter plate with rice, dal, one curry and curd.', ['Rice', 'Dal', 'Vegetable curry', 'Curd'], papad],
+    ['special-meals', 'Special Meals', 160, IMG.mealSpread, 'Full meals with a sweet, a fry and an extra curry.', ['Rice', 'Dal', 'Sambar', 'Rasam', 'Vegetable curries', 'Fry', 'Sweet', 'Curd'], papad],
+    ['north-indian-thali', 'North Indian Thali', 170, IMG.thali, 'Chapatis, paneer curry, dal, rice and curd.', ['Chapati', 'Paneer curry', 'Dal', 'Rice', 'Curd'], papad],
+  ],
+  Rice: [
+    ['pulihora', 'Pulihora', 70, IMG.lemonRice, 'Tamarind rice with peanuts and curry leaves.', ['Rice', 'Tamarind', 'Peanuts', 'Curry leaves'], papad],
+    ['ven-pongal', 'Ven Pongal', 70, '', 'Rice and moong dal cooked soft with ghee and pepper.', ['Rice', 'Moong dal', 'Ghee', 'Black pepper', 'Cashew'], freeSides],
+    ['bisibele-bath', 'Bisibele Bath', 90, IMG.tomatoRice, 'Rice, dal and vegetables in a spiced masala.', ['Rice', 'Toor dal', 'Vegetables', 'Bisibele masala'], papad],
+    ['veg-fried-rice', 'Veg Fried Rice', 100, IMG.lemonRice, 'Rice tossed with vegetables on a high flame.', ['Rice', 'Carrot', 'Beans', 'Capsicum', 'Spring onion'], []],
+    ['paneer-fried-rice', 'Paneer Fried Rice', 130, IMG.lemonRice, 'Fried rice with paneer cubes.', ['Rice', 'Paneer', 'Vegetables'], []],
+  ],
+  'Puri & Upma': [
+    ['tomato-upma', 'Tomato Upma', 55, IMG.tomatoRice, 'Upma cooked with tomato.', ['Semolina (rava)', 'Tomato', 'Onion', 'Green chilli'], chutney],
+    ['semiya-upma', 'Semiya Upma', 55, '', 'Vermicelli upma with vegetables.', ['Vermicelli', 'Onion', 'Vegetables', 'Curry leaves'], chutney],
+    ['chole-bhature', 'Chole Bhature', 100, '', 'Two bhature with spicy chickpea curry.', ['Maida', 'Chickpeas', 'Onion', 'Spices'], []],
+  ],
+  Dosa: [
+    ['rava-dosa', 'Rava Dosa', 70, IMG.plainDosa, 'Thin, lacy semolina dosa.', ['Semolina (rava)', 'Rice flour', 'Cumin', ...SIDES], freeSides],
+    ['onion-rava-dosa', 'Onion Rava Dosa', 80, IMG.plainDosa, 'Rava dosa with chopped onion.', ['Semolina (rava)', 'Rice flour', 'Onion', ...SIDES], freeSides],
+    ['rava-masala-dosa', 'Rava Masala Dosa', 90, IMG.masalaDosa, 'Rava dosa filled with potato masala.', ['Semolina (rava)', 'Potato masala', ...SIDES], freeSides],
+    ['ghee-dosa', 'Ghee Dosa', 80, IMG.plainDosa, 'Crisp dosa roasted in ghee.', [BATTER, 'Ghee', ...SIDES], freeSides],
+    ['ghee-karam-dosa', 'Ghee Karam Dosa', 90, IMG.masalaDosa, 'Ghee dosa spread with red chilli paste.', [BATTER, 'Ghee', 'Red chilli paste', ...SIDES], freeSides],
+    ['mysore-masala-dosa', 'Mysore Masala Dosa', 90, IMG.masalaDosa, 'Masala dosa with spicy red chutney.', [BATTER, 'Red chutney', 'Potato masala', ...SIDES], freeSides],
+    ['paper-dosa', 'Paper Dosa', 90, IMG.plainDosa, 'Extra long, extra thin crisp dosa.', [BATTER, ...SIDES], freeSides],
+    ['set-dosa', 'Set Dosa', 70, IMG.dosaChutney, 'Three soft, spongy dosas.', [BATTER, ...SIDES], freeSides],
+    ['pesarattu', 'Pesarattu', 70, IMG.dosaChutney, 'Green gram dosa with ginger chutney.', ['Green gram', 'Ginger', 'Green chilli', 'Onion'], freeSides],
+    ['upma-pesarattu', 'Upma Pesarattu', 90, IMG.dosaChutney, 'Pesarattu filled with upma.', ['Green gram', 'Upma', 'Ginger', 'Onion'], freeSides],
+  ],
+  Idly: [
+    ['ghee-idly', 'Ghee Idly', 70, IMG.idli, 'Idlis topped with ghee.', [BATTER, 'Ghee', ...SIDES], freeSides],
+    ['ghee-karam-idly', 'Ghee Karam Idly', 80, IMG.idli, 'Idlis with ghee and spice powder.', [BATTER, 'Ghee', 'Karampodi (spice powder)'], freeSides],
+    ['button-idly', 'Button Idly in Sambar', 80, IMG.idliVada, 'Mini idlis floating in sambar.', [BATTER, 'Sambar', 'Ghee'], freeSides],
+    ['rava-idly', 'Rava Idly', 70, IMG.idli, 'Steamed semolina idlis with cashew.', ['Semolina (rava)', 'Curd', 'Cashew', ...SIDES], freeSides],
+  ],
+  Wada: [
+    ['curd-wada', 'Curd Wada', 70, IMG.idliVada, 'Wadas soaked in seasoned curd.', ['Urad dal', 'Curd', 'Mustard seeds', 'Curry leaves'], []],
+    ['masala-wada', 'Masala Wada', 50, IMG.fritters, 'Crunchy chana dal wadas.', ['Chana dal', 'Onion', 'Green chilli', 'Curry leaves'], chutney],
+    ['rasam-wada', 'Rasam Wada', 60, IMG.idliVada, 'Wadas soaked in peppery rasam.', ['Urad dal', 'Rasam'], []],
+  ],
+  Uthapam: [
+    ['onion-uthapam', 'Onion Uthapam', 90, IMG.plainDosa, 'Thick dosa loaded with onion.', [BATTER, 'Onion', 'Green chilli', ...SIDES], freeSides],
+    ['cheese-uthapam', 'Cheese Uthapam', 120, IMG.plainDosa, 'Uthapam topped with cheese.', [BATTER, 'Cheese', 'Onion', 'Tomato', ...SIDES], freeSides],
+  ],
+  'Chapati & Curries': [
+    ['chapati', 'Chapati (2 pcs)', 50, '', 'Two chapatis with vegetable curry.', ['Wheat flour', 'Vegetable curry'], []],
+    ['parotta', 'Parotta (2 pcs)', 60, '', 'Two layered parottas with kurma.', ['Maida', 'Vegetable kurma'], []],
+    ['veg-kurma', 'Veg Kurma', 80, '', 'Mixed vegetables in a coconut gravy.', ['Mixed vegetables', 'Coconut', 'Spices'], []],
+    ['dal-fry', 'Dal Fry', 90, '', 'Toor dal tempered with garlic and cumin.', ['Toor dal', 'Garlic', 'Cumin', 'Onion'], []],
+    ['paneer-butter-masala', 'Paneer Butter Masala', 150, '', 'Paneer in a creamy tomato gravy.', ['Paneer', 'Tomato', 'Butter', 'Cream'], []],
+  ],
+  Snacks: [
+    ['mirchi-bajji', 'Mirchi Bajji', 40, IMG.fritters, 'Stuffed green chillies fried in gram flour batter.', ['Green chilli', 'Gram flour'], chutney],
+    ['aloo-bajji', 'Aloo Bajji', 40, IMG.fritters, 'Potato slices fried in gram flour batter.', ['Potato', 'Gram flour'], chutney],
+    ['onion-pakoda', 'Onion Pakoda', 50, IMG.fritters, 'Crunchy onion fritters.', ['Onion', 'Gram flour', 'Curry leaves'], chutney],
+    ['punugulu', 'Punugulu', 50, IMG.fritters, 'Small round fritters made from dosa batter.', [BATTER, 'Onion', 'Green chilli'], chutney],
+    ['aloo-bonda', 'Aloo Bonda', 40, IMG.fritters, 'Potato masala balls in gram flour batter.', ['Potato', 'Gram flour'], chutney],
+    ['samosa', 'Samosa (2 pcs)', 40, IMG.fritters, 'Crisp pastry filled with spiced potato.', ['Maida', 'Potato', 'Peas'], chutney],
+  ],
+  Sweets: [
+    ['rava-kesari', 'Rava Kesari', 40, '', 'Semolina sweet with ghee and cashew.', ['Semolina (rava)', 'Sugar', 'Ghee', 'Cashew'], []],
+    ['gulab-jamun', 'Gulab Jamun (2 pcs)', 50, '', 'Milk dumplings in sugar syrup.', ['Khoya', 'Sugar', 'Cardamom'], []],
+    ['semiya-payasam', 'Semiya Payasam', 50, '', 'Vermicelli cooked in sweet milk.', ['Vermicelli', 'Milk', 'Sugar', 'Cashew'], []],
+    ['mysore-pak', 'Mysore Pak', 30, '', 'Ghee-rich gram flour sweet.', ['Gram flour', 'Ghee', 'Sugar'], []],
+    ['double-ka-meetha', 'Double Ka Meetha', 60, '', 'Hyderabadi bread pudding.', ['Bread', 'Milk', 'Sugar', 'Dry fruits'], []],
+  ],
+  Drinks: [
+    ['filter-coffee', 'Filter Coffee', 25, '', 'Strong decoction with hot milk.', ['Coffee', 'Milk', 'Sugar'], []],
+    ['tea', 'Tea', 15, '', 'Hot milk tea.', ['Tea', 'Milk', 'Sugar'], []],
+    ['ginger-tea', 'Ginger Tea', 20, '', 'Tea brewed with fresh ginger.', ['Tea', 'Milk', 'Ginger', 'Sugar'], []],
+    ['badam-milk', 'Badam Milk', 40, '', 'Milk with almond and saffron, hot or cold.', ['Milk', 'Almond', 'Saffron', 'Sugar'], []],
+    ['boost', 'Boost', 30, '', 'Hot Boost with milk.', ['Milk', 'Malt drink powder'], []],
+    ['buttermilk', 'Buttermilk', 20, '', 'Spiced buttermilk.', ['Curd', 'Ginger', 'Curry leaves', 'Salt'], []],
+    ['sweet-lassi', 'Sweet Lassi', 50, '', 'Thick sweet curd drink.', ['Curd', 'Sugar'], []],
+    ['lime-soda', 'Lime Soda', 40, '', 'Fresh lime with soda, sweet or salt.', ['Lime', 'Soda'], []],
+    ['water-bottle', 'Water Bottle 1 L', 20, '', 'Packaged drinking water.', ['Water'], []],
+  ],
+  'Extras & Sides': [
+    ['extra-dal', 'Extra Dal', 30, '', 'A cup of dal.', ['Toor dal'], []],
+    ['extra-rice', 'Extra Rice', 30, IMG.whiteRice, 'A bowl of steamed rice.', ['Rice'], []],
+    ['extra-curd', 'Curd Cup', 20, '', 'A cup of fresh curd.', ['Curd'], []],
+    ['extra-puri', 'Extra Puri (1 pc)', 20, '', 'One extra puri.', ['Wheat flour'], []],
+    ['parcel-box', 'Parcel Box', 10, '', 'Packing box for parcels.', [], []],
+  ],
+};
+
+const toFoods = (list, addedIn) => Object.entries(list).flatMap(([category, items]) => items.map(([id, name, price, image, description, ingredients, addons]) => ({
   id, restaurantId: 'mahalaxmi', name, category, price, rating: null, veg: true, description, image,
-  ingredients, addons: addons.map((a) => ({ ...a })), spiceOptions: false,
+  ingredients, addons: addons.map((a) => ({ ...a })), spiceOptions: false, addedIn, available: addedIn === 2,
 })));
+
+const everything = [...toFoods(menu, 2), ...toFoods(added, 3)];
+const order = [...new Set(everything.map((f) => f.category))];
+export const foods = everything.sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category));
 
 // Kept for older saved data: ingredients/add-ons by dish id.
 export const foodExtras = Object.fromEntries(foods.map((f) => [f.id, { ingredients: f.ingredients, addons: f.addons, spiceOptions: f.spiceOptions }]));

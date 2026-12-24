@@ -8,3 +8,8 @@ server/data/
 _backup_before_admin/
 _backup_before_validation/
 credentials.txt
+
+_backup_before_logins/
+# Private files: never upload
+github-apis.txt
+Claude outputs/

@@ -1,17 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
-// Shown when a dish photo link is broken or blocked.
-const FALLBACK_IMAGE = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=800';
-// An image that swaps to FALLBACK_IMAGE when its link is broken, including when it failed
-// before React attached the error handler (a cached failure).
-export default function SafeImage({ src, ...props }) {
-  const [current, setCurrent] = useState(src);
-  const ref = useRef(null);
-  useEffect(() => { setCurrent(src); }, [src]);
-  const fail = () => setCurrent((value) => (value === FALLBACK_IMAGE ? value : FALLBACK_IMAGE));
-  useEffect(() => {
-    const img = ref.current;
-    if (img && img.complete && img.naturalWidth === 0) fail();
-  }, [current]);
-  return <img ref={ref} src={current || FALLBACK_IMAGE} onError={fail} {...props} />;
+// A dish photo. Without a photo, or when the link is broken, it shows the dish's first letter
+// instead of a picture of some other food.
+export default function SafeImage({ src, name = '', alt = '', ...props }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  if (!src || failed) return <span className="no-photo" role={alt ? 'img' : undefined} aria-label={alt || undefined} onClick={props.onClick}>{(name || alt || '?').trim()[0]}</span>;
+  return <img src={src} alt={alt} onError={() => setFailed(true)} {...props} />;
 }
