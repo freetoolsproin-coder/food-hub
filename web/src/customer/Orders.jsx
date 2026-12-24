@@ -5,7 +5,7 @@ import { DONE_STATUSES, ONLINE_STEPS } from '../../../shared/pricing.js';
 
 export default function Orders({ session, onReorder }) {
   const list = useLoad(() => session.call('/orders'), [session.token], 20000);
-  return <div className="cust-page"><h1>My orders</h1><Notice>{list.error}</Notice>{list.data && !list.data.length && <><Empty title="No orders yet">Your orders and their status will show here.</Empty><button className="btn" onClick={() => go('')}>See the menu</button></>}
+  return <div className="cust-page"><h1>My orders</h1><Notice>{list.error}</Notice>{list.data && !list.data.length && <><Empty title="No orders yet">Your orders and their status will show here.<br /><button className="btn" onClick={() => go('')}>See the menu</button></Empty></>}
     <div className="orders">{list.data?.map((o) => <article className="panel2" key={o.id}><div className="order-row"><div><b>{o.items.map((i) => `${i.qty} ${i.name}`).join(', ')}</b><span>{dayTime(o.createdAt)}, {o.hotelName}</span></div><b>{money(o.total)}</b></div><div className="row"><span className={`state${DONE_STATUSES.includes(o.status) ? '' : ' live'}`}>{o.status}</span><button className="btn ghost sm" onClick={() => go(`order/${o.id}`)}>{DONE_STATUSES.includes(o.status) ? 'Details' : 'Track order'}</button>{DONE_STATUSES.includes(o.status) && <button className="btn ghost sm" onClick={() => onReorder(o)}>Order again</button>}</div></article>)}</div></div>;
 }
 

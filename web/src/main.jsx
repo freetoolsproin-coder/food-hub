@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import './app.css';
-import LoginPage, { ChangePin } from './LoginPage.jsx';
+import LoginPage, { ChangePassword } from './LoginPage.jsx';
 import CustomerApp from './customer/CustomerApp.jsx';
 import HotelApp from './hotel/HotelApp.jsx';
 import AdminApp from './admin/AdminApp.jsx';
@@ -11,7 +11,7 @@ import { Notice, useHash } from './ui.jsx';
 
 // Three separate logins, each with its own page and its own saved sign-in:
 //   #/        customer        #/hotel   hotel billing        #/admin   super admin
-function Portal({ portal, children }) {
+function Portal({ portal, start, children }) {
   const [token, setToken] = useState(() => readToken(portal));
   const [user, setUser] = useState(null);
   const [message, setMessage] = useState('');
@@ -38,16 +38,16 @@ function Portal({ portal, children }) {
   const signedIn = (r) => { saveToken(portal, r.token); setMessage(''); setToken(r.token); setUser(r.user); };
 
   if (token && !user && portal !== 'customer') return <main className="login"><section className="login-card"><p>Opening…</p><Notice>{offline}</Notice>{offline && <button className="btn" onClick={check}>Try again</button>}</section></main>;
-  if (user?.mustChangePin) return <ChangePin token={token} user={user} forced onDone={setUser} onSignOut={() => signOut()} />;
+  if (user?.mustChangePassword) return <ChangePassword token={token} user={user} forced onDone={setUser} onSignOut={() => signOut()} />;
   const session = { token, user, call, signOut, setUser, signedIn, message };
-  if (!user && portal !== 'customer') return <LoginPage key={portal} portal={portal} onSignedIn={signedIn} message={message} />;
+  if (!user && portal !== 'customer') return <LoginPage key={`${portal}-${start}`} portal={portal} start={start === 'forgot' ? 'forgot' : 'login'} onSignedIn={signedIn} message={message} />;
   return children(session);
 }
 
 function App() {
   const path = useHash();
-  if (path[0] === 'hotel') return <Portal key="hotel" portal="hotel">{(s) => <HotelApp session={s} path={path.slice(1)} base="hotel" hotelId={s.user.hotelId} />}</Portal>;
-  if (path[0] === 'admin') return <Portal key="admin" portal="superadmin">{(s) => <AdminApp session={s} path={path.slice(1)} />}</Portal>;
+  if (path[0] === 'hotel') return <Portal key="hotel" portal="hotel" start={path[1]}>{(s) => <HotelApp session={s} path={path.slice(1)} base="hotel" hotelId={s.user.hotelId} />}</Portal>;
+  if (path[0] === 'admin') return <Portal key="admin" portal="superadmin" start={path[1]}>{(s) => <AdminApp session={s} path={path.slice(1)} />}</Portal>;
   return <Portal key="customer" portal="customer">{(s) => <CustomerApp session={s} path={path} />}</Portal>;
 }
 createRoot(document.getElementById('root')).render(<App />);

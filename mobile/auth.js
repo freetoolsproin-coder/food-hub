@@ -18,7 +18,7 @@ export async function request(path, { method, body, token } = {}) {
   } catch {
     throw new Error(`Cannot reach the server at ${API_URL}. Check that it is running and that the phone is on the same Wi-Fi.`);
   }
-  if (!response.ok) throw Object.assign(new Error(result.error || 'Something went wrong'), { status: response.status, code: result.code });
+  if (!response.ok) throw Object.assign(new Error(result.error || 'Something went wrong'), { status: response.status, code: result.code, fields: result.fields });
   return result;
 }
 export const requestId = () => `m-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;

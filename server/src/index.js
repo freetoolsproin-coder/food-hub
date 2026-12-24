@@ -11,11 +11,11 @@ try {
 }
 
 const { db, orders, save, saveOrder, findOrder, dataDir, storage, withStore } = await import('./store.js');
-const { audit, cleanText, createSession, endSessionsFor, fail, findHotel, findUserByMobile, forPinChange, hashPin, limiter, newId, pinMatches, publicUser, randomPin, requireAuth, route, ApiError } = await import('./lib.js');
+const { audit, cleanText, createSession, endSessionsFor, fail, findHotel, findUserByEmail, findUserByMobile, forPasswordChange, hashPassword, limiter, newId, passwordMatches, publicUser, randomCode, randomPassword, requireAuth, route, ApiError } = await import('./lib.js');
 const { cancelOrder, findCouponFor, giveTokenNumber, moveStock, readItems, requireCoupon } = await import('./orders.js');
 const { hotel: hotelRoutes } = await import('./hotel.js');
 const { admin: adminRoutes } = await import('./admin.js');
-const { normalizeMobile, validateLogin, validateMobile, validateNewPin, validatePin, validateSignup } = await import('../../shared/validation.js');
+const { isEasyPin, isOldPin, normalizeEmail, normalizeMobile, validateCode, validateEmail, validateLogin, validateMobile, validateName, validateNewPassword, validateSignup } = await import('../../shared/validation.js');
 const { computeBill, fromIst, hotelStatus, istClock, istDate } = await import('../../shared/pricing.js');
 
 const app = express();
@@ -26,40 +26,40 @@ app.use(cors());
 app.use(express.json({ limit: '200kb' }));
 
 // ---------- first logins, from server/.env ----------
-// Creates the super admin and the first hotel login. Changing a MOBILE or PIN in server/.env
+// Creates the super admin and the first hotel login. Changing a MOBILE or PASSWORD in server/.env
 // and restarting updates that login, so it also resets a forgotten password. While .env stays
 // the same, a password chosen in the app is never touched.
 const setupProblem = {}; // why a login could not be made, shown on its sign-in page
 async function ensureLogin(role, prefix) {
   const label = role === 'superadmin' ? 'Super admin' : 'Hotel';
   const mobile = normalizeMobile(process.env[`${prefix}_MOBILE`]);
-  const pin = process.env[`${prefix}_PIN`]?.trim();
-  if (!mobile || !pin) {
-    setupProblem[role] = `${prefix}_MOBILE and ${prefix}_PIN are not set`;
+  const password = (process.env[`${prefix}_PASSWORD`] || process.env[`${prefix}_PIN`])?.trim(); // PIN is the older name
+  if (!mobile || !password) {
+    setupProblem[role] = `${prefix}_MOBILE and ${prefix}_PASSWORD are not set`;
     return;
   }
-  // This PIN only works until the first sign-in, so on the hotel's own computer an easy one is
-  // allowed. On the internet it must be a strong one.
+  // This password only works until the first sign-in. A 6-digit one from before is still accepted,
+  // but on the internet not an easy one like 123456.
   const online = storage !== 'file' || process.env.NODE_ENV === 'production';
-  const problem = validateMobile(mobile) || (online ? validateNewPin(pin, mobile) : validatePin(pin));
-  if (problem) { setupProblem[role] = `${prefix}_MOBILE or ${prefix}_PIN was not accepted: ${problem}`; console.warn(`${label} login NOT updated. Check ${prefix}_MOBILE and ${prefix}_PIN in server/.env: ${problem}.`); return; }
+  const problem = validateMobile(mobile) || (isOldPin(password) ? (online && isEasyPin(password) ? 'Use 8 to 12 letters and numbers' : '') : validateNewPassword(password, { mobile }));
+  if (problem) { setupProblem[role] = `${prefix}_MOBILE or ${prefix}_PASSWORD was not accepted: ${problem}`; console.warn(`${label} login NOT updated. Check ${prefix}_MOBILE and ${prefix}_PASSWORD: ${problem}.`); return; }
   const owner = findUserByMobile(mobile);
   if (owner && owner.role !== role) { console.warn(`${label} login NOT updated. ${prefix}_MOBILE already belongs to a ${owner.role} login. Use another number.`); return; }
   const user = db.users.find((u) => u.role === role && u.envPin) || owner;
   if (!user) {
     if (role === 'hotel' && db.users.some((u) => u.role === 'hotel')) return;
-    const hashed = await hashPin(pin);
+    const hashed = await hashPassword(password);
     db.users.push({ id: newId('u'), name: cleanText(process.env[`${prefix}_NAME`], 100) || (role === 'superadmin' ? 'Super Admin' : 'Hotel Counter'), mobile, role, ...(role === 'hotel' ? { hotelId: db.restaurants[0].id } : {}), createdAt: new Date().toISOString(), mustChangePin: true, envPin: hashed, envMobile: mobile, ...hashed });
     save();
     console.log(`${label} login created from server/.env`);
     return;
   }
-  const newPin = !(await pinMatches(pin, user.envPin));
+  const newPassword = !(await passwordMatches(password, user.envPin));
   const newMobile = mobile !== (user.envMobile || user.mobile);
-  if (!newPin && !newMobile) return;
+  if (!newPassword && !newMobile) return;
   if (owner && owner !== user) { console.warn(`${label} login NOT updated. ${prefix}_MOBILE already belongs to another login.`); return; }
   if (newMobile) user.mobile = mobile;
-  if (newPin) { const hashed = await hashPin(pin); Object.assign(user, hashed, { envPin: hashed, mustChangePin: true }); }
+  if (newPassword) { const hashed = await hashPassword(password); Object.assign(user, hashed, { envPin: hashed, mustChangePin: true }); }
   user.envMobile = mobile;
   endSessionsFor(user.id);
   audit(null, `${label} login updated from server/.env`, mobile, user.hotelId);
@@ -82,7 +82,8 @@ app.use('/api', async (req, res, next) => {
   const send = res.json.bind(res);
   if (storage === 'none' && write) return res.status(503).json({ error: 'The online database is not connected yet, so nothing can be saved. In Vercel, open this project, choose Storage, connect a Neon database, then redeploy.' });
   try {
-    await start();
+    // The menu does not need the logins, so it can load without waiting for them.
+    if (req.path !== '/menu' || storage !== 'database') await start();
     if (storage !== 'database') return next();
     // Hold the answer back until the change is safely in the database.
     const answer = await withStore(write, () => new Promise((resolve) => { res.json = (body) => { resolve(body); return res; }; next(); }));
@@ -99,81 +100,185 @@ const publicHotel = (h) => {
   return { id, name, cuisine, image, rating, offer, address, phone, fee, minOrder, prepMinutes, openTime, closeTime, gstin, gstRate, pricesIncludeGst, acceptingOnline, active, fssai, time: `${prepMinutes}–${prepMinutes + 10} min` };
 };
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'FoodHub API' }));
-app.get('/api/restaurants', (_req, res) => res.json(db.restaurants.filter((h) => h.active !== false).map(publicHotel)));
-app.get('/api/foods', (req, res) => {
+const publicHotels = () => db.restaurants.filter((h) => h.active !== false).map(publicHotel);
+const publicFoods = (hotelId) => {
   const active = new Set(db.restaurants.filter((h) => h.active !== false).map((h) => h.id));
-  res.json(db.foods.filter((f) => f.available !== false && active.has(f.restaurantId) && (!req.query.restaurantId || f.restaurantId === req.query.restaurantId))
-    .map(({ stock, lowStock, addedIn: _a, ...f }) => ({ ...f, soldOut: stock === 0, ...(stock !== null && stock > 0 && stock <= lowStock ? { left: stock } : {}) })));
-});
+  return db.foods.filter((f) => f.available !== false && active.has(f.restaurantId) && (!hotelId || f.restaurantId === hotelId))
+    .map(({ stock, lowStock, addedIn: _a, ...f }) => ({ ...f, soldOut: stock === 0, ...(stock !== null && stock > 0 && stock <= lowStock ? { left: stock } : {}) }));
+};
+app.get('/api/menu', (_req, res) => res.json({ hotels: publicHotels(), foods: publicFoods() }));
+app.get('/api/restaurants', (_req, res) => res.json(publicHotels()));
+app.get('/api/foods', (req, res) => res.json(publicFoods(req.query.restaurantId)));
 
-// ---------- sign up, sign in ----------
+// ---------- sign up, sign in, forgot password ----------
 const MIN15 = 15 * 60 * 1000;
-const byMobile = limiter('login', 5, MIN15); // a 6-digit PIN is only safe with a strict limit per number
+const HOUR = 60 * 60 * 1000;
+const byAccount = limiter('login', 5, MIN15);
 const byDevice = limiter('login-ip', 40, MIN15);
-const signups = limiter('signup', 20, 60 * 60 * 1000);
-const portals = { customer: 'Customer', hotel: 'Hotel', superadmin: 'Super admin' };
-const decoy = await hashPin(randomPin());
+const signups = limiter('signup', 20, HOUR);
+const resetAsks = limiter('forgot', 3, HOUR);
+const resetAsksByDevice = limiter('forgot-ip', 10, HOUR);
+const resetTries = limiter('reset', 5, MIN15);
+const portals = { customer: 'User', hotel: 'Hotel', superadmin: 'Super admin' };
+const decoy = await hashPassword(randomPassword());
+const badFields = (fields, status = 400) => { throw new ApiError(status, Object.values(fields)[0], { fields }); };
+const wait = (minutes) => `Wait ${minutes} minute${minutes === 1 ? '' : 's'} and try again.`;
+
+// Finds the login by mobile number, or by email when no number is given. When both are given they
+// must belong together.
+function whoIs({ mobile, email }) {
+  const number = normalizeMobile(mobile);
+  const mail = normalizeEmail(email);
+  const user = number ? findUserByMobile(number) : findUserByEmail(mail);
+  const mismatch = user && number && mail && user.email && user.email !== mail;
+  // Tries are counted per login, so using the email does not give extra guesses.
+  return { user: mismatch ? null : user, key: user?.mobile || number || mail, by: number && mail ? 'Mobile number, email' : number ? 'Mobile number' : 'Email' };
+}
 
 app.post('/api/auth/signup', route(async (req, res) => {
   const body = req.body || {};
   const fields = validateSignup(body);
-  if (Object.keys(fields).length) throw new ApiError(400, Object.values(fields)[0], { fields });
-  if (!signups.allow(req.ip)) fail(429, 'Too many new accounts from this device. Try again in an hour.');
+  if (Object.keys(fields).length) badFields(fields);
+  if (!signups.allow(req.ip)) fail(429, `Too many new accounts from this device. ${wait(signups.minutes(req.ip))}`);
   const mobile = normalizeMobile(body.mobile);
-  const taken = () => { if (findUserByMobile(mobile)) throw new ApiError(409, 'This mobile number already has a login. Sign in instead.', { fields: { mobile: 'This mobile number already has a login. Sign in instead.' } }); };
+  const email = normalizeEmail(body.email);
+  const taken = () => {
+    const found = {};
+    if (findUserByMobile(mobile)) found.mobile = 'This mobile number already has an account. Sign in instead.';
+    if (email && findUserByEmail(email)) found.email = 'This email already has an account. Sign in instead.';
+    if (Object.keys(found).length) badFields(found, 409);
+  };
   taken();
-  const hashed = await hashPin(body.pin);
-  taken();
-  const user = { id: newId('u'), name: body.name.trim().replace(/\s+/g, ' '), mobile, role: 'customer', createdAt: new Date().toISOString(), lastLoginAt: new Date().toISOString(), ...hashed };
+  const hashed = await hashPassword(body.password);
+  taken(); // again, in case the number was taken while hashing
+  const now = new Date().toISOString();
+  const user = { id: newId('u'), name: body.name.trim().replace(/\s+/g, ' '), mobile, email, role: 'customer', createdAt: now, lastLoginAt: now, ...hashed };
   db.users.push(user);
   res.status(201).json(createSession(user));
 }));
 
 app.post('/api/auth/login', route(async (req, res) => {
   const body = req.body || {};
-  const fields = validateLogin(body);
-  if (Object.keys(fields).length) throw new ApiError(400, Object.values(fields)[0], { fields });
-  const mobile = normalizeMobile(body.mobile);
-  if (setupProblem[body.portal] && !db.users.some((u) => u.role === body.portal)) fail(409, `This login is not set up yet. ${setupProblem[body.portal]}. ${process.env.VERCEL ? 'Fix it in Vercel > Settings > Environment Variables, then redeploy.' : 'Fix it in server/.env, then restart.'}`);
-  if (!byDevice.allow(req.ip)) fail(429, 'Too many tries from this device. Wait 15 minutes and try again.');
-  if (!byMobile.allow(mobile)) fail(429, 'Too many wrong tries for this number. Wait 15 minutes and try again.');
-  const user = findUserByMobile(mobile);
-  const ok = await pinMatches(body.pin, user || decoy) && Boolean(user);
-  if (!ok) fail(401, 'Mobile number or password is wrong');
-  byMobile.clear(mobile);
-  if (user.blocked) fail(403, 'This login is blocked. Contact the super admin.');
   const portal = portals[body.portal] ? body.portal : 'customer';
-  if (user.role !== portal) fail(403, `This number is a ${portals[user.role].toLowerCase()} login. Use the ${portals[user.role].toLowerCase()} sign-in page.`, { portal: user.role });
+  const fields = validateLogin(body);
+  if (Object.keys(fields).length) badFields(fields);
+  if (setupProblem[portal] && !db.users.some((u) => u.role === portal)) fail(409, `This login is not set up yet. ${setupProblem[portal]}. ${process.env.VERCEL ? 'Fix it in Vercel > Settings > Environment Variables, then redeploy.' : 'Fix it in server/.env, then restart.'}`);
+  if (!byDevice.allow(req.ip)) fail(429, `Too many tries from this device. ${wait(byDevice.minutes(req.ip))}`);
+  const { user, key, by } = whoIs(body);
+  if (!byAccount.allow(key)) fail(429, `Too many wrong tries, so this login is locked. ${wait(byAccount.minutes(key))}`);
+  const left = byAccount.left(key);
+  const ok = await passwordMatches(body.password, user || decoy) && Boolean(user);
+  if (!ok) {
+    fail(401, `${by} or password is wrong. ${left ? `${left} ${left === 1 ? 'try' : 'tries'} left.` : `This login is now locked. ${wait(byAccount.minutes(key))}`}`);
+  }
+  byAccount.clear(key);
+  if (user.blocked) fail(403, 'This login is blocked. Contact the super admin.');
+  if (user.role !== portal) fail(403, `This is a ${portals[user.role].toLowerCase()} login. Use the ${portals[user.role].toLowerCase()} sign-in page.`, { portal: user.role });
   if (user.role === 'hotel' && findHotel(user.hotelId)?.active === false) fail(403, 'This hotel has been switched off by the super admin');
+  if (isOldPin(body.password)) user.mustChangePin = true; // move old 6-digit passwords to the new rule
   user.lastLoginAt = new Date().toISOString();
+  delete user.resetRequestedAt;
+  delete user.reset;
   res.json(createSession(user));
 }));
 
-const anyone = [forPinChange, requireAuth()];
+// Forgot password, step 1. The code goes by email when an email service is set up and the login has
+// an email; otherwise the super admin sees the request and gives the code on the phone. The answer
+// is the same whether or not the login exists.
+const mailReady = () => Boolean(process.env.RESEND_API_KEY && process.env.MAIL_FROM);
+async function mailCode(user, code) {
+  const response = await fetch(process.env.RESEND_URL || 'https://api.resend.com/emails', {
+    method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(5000),
+    body: JSON.stringify({ from: process.env.MAIL_FROM, to: [user.email], subject: `${code} is your password reset code`, text: `Your password reset code is ${code}. It works for 15 minutes.\n\nIf you did not ask for this, ignore this email. Your password has not changed.` }),
+  });
+  if (!response.ok) throw new Error(`email service answered ${response.status}`);
+}
+app.post('/api/auth/forgot', route(async (req, res) => {
+  const { mobile, email, portal } = req.body || {};
+  const fields = validateLogin({ mobile, email, password: 'not-asked1' });
+  if (Object.keys(fields).length) badFields(fields);
+  const { user, key } = whoIs({ mobile, email });
+  if (!resetAsksByDevice.allow(req.ip)) fail(429, `Too many requests from this device. ${wait(resetAsksByDevice.minutes(req.ip))}`);
+  if (!resetAsks.allow(key)) fail(429, `You have already asked 3 times. ${wait(resetAsks.minutes(key))}`);
+  if (user && !user.blocked && user.role !== 'superadmin' && user.role === portal) {
+    user.resetRequestedAt = new Date().toISOString();
+    if (mailReady() && user.email) {
+      const code = randomCode();
+      try {
+        await mailCode(user, code);
+        user.reset = { ...(await hashPassword(code)), expiresAt: Date.now() + MIN15, tries: 0 };
+        delete user.resetRequestedAt;
+      } catch (error) { console.error('Reset email not sent:', error.message); } // the super admin still sees the request
+    }
+    save();
+  }
+  res.json({ ok: true, mail: mailReady() });
+}));
+
+// Step 2: the code and the new password together.
+app.post('/api/auth/reset', route(async (req, res) => {
+  const { mobile, email, portal, code, password } = req.body || {};
+  const fields = validateLogin({ mobile, email, password: 'not-asked1' });
+  const { user, key } = whoIs({ mobile, email });
+  const codeError = validateCode(code);
+  const passwordError = validateNewPassword(password, { mobile: user?.mobile || mobile, email });
+  if (codeError) fields.code = codeError;
+  if (passwordError) fields.password = passwordError;
+  if (Object.keys(fields).length) badFields(fields);
+  if (!byDevice.allow(req.ip)) fail(429, `Too many tries from this device. ${wait(byDevice.minutes(req.ip))}`);
+  if (!resetTries.allow(key)) fail(429, `Too many wrong codes. ${wait(resetTries.minutes(key))}`);
+  const reset = user?.role === portal && !user.blocked ? user.reset : null;
+  const live = reset && reset.expiresAt > Date.now();
+  const right = await passwordMatches(code, live ? reset : decoy) && Boolean(live);
+  if (!right) {
+    if (live) { reset.tries += 1; if (reset.tries >= 5) delete user.reset; save(); }
+    badFields({ code: 'This code is wrong or has expired. Check it, or ask for a new one.' });
+  }
+  if (await passwordMatches(password, user)) badFields({ password: 'Choose a password different from your old one' });
+  Object.assign(user, await hashPassword(password), { mustChangePin: false });
+  delete user.reset;
+  delete user.resetRequestedAt;
+  resetTries.clear(key);
+  byAccount.clear(key);
+  endSessionsFor(user.id);
+  audit(user, 'Password reset with a code', user.mobile, user.hotelId);
+  save();
+  res.json({ ok: true });
+}));
+
+const anyone = [forPasswordChange, requireAuth()];
 app.get('/api/auth/me', anyone, (req, res) => res.json({ user: publicUser(req.user) }));
 app.post('/api/auth/logout', anyone, (req, res) => { delete db.sessions[req.sessionKey]; save(); res.json({ ok: true }); });
-app.post('/api/auth/change-pin', anyone, route(async (req, res) => {
-  const { currentPin, newPin } = req.body || {};
-  if (!byMobile.allow(req.user.mobile)) fail(429, 'Too many wrong tries. Wait 15 minutes and try again.');
-  if (!(await pinMatches(String(currentPin ?? ''), req.user))) throw new ApiError(400, 'Current password is wrong', { fields: { currentPin: 'Current password is wrong' } });
-  byMobile.clear(req.user.mobile);
-  const problem = validateNewPin(newPin, req.user.mobile) || (newPin === currentPin ? 'Choose a password different from the current one' : '');
-  if (problem) throw new ApiError(400, problem, { fields: { newPin: problem } });
-  Object.assign(req.user, await hashPin(newPin), { mustChangePin: false });
-  endSessionsFor(req.user.id, req.sessionKey);
-  audit(req.user, 'Password changed', req.user.mobile, req.user.hotelId);
+app.post('/api/auth/change-password', anyone, route(async (req, res) => {
+  const { currentPassword, newPassword } = req.body || {};
+  const { user } = req;
+  if (!byAccount.allow(user.mobile)) fail(429, `Too many wrong tries. ${wait(byAccount.minutes(user.mobile))}`);
+  if (!(await passwordMatches(String(currentPassword ?? ''), user))) badFields({ currentPassword: `Current password is wrong. ${byAccount.left(user.mobile)} tries left.` });
+  byAccount.clear(user.mobile);
+  const problem = validateNewPassword(newPassword, user) || (newPassword === currentPassword ? 'Choose a password different from the current one' : '');
+  if (problem) badFields({ newPassword: problem });
+  Object.assign(user, await hashPassword(newPassword), { mustChangePin: false });
+  endSessionsFor(user.id, req.sessionKey);
+  audit(user, 'Password changed', user.mobile, user.hotelId);
   save();
-  res.json({ user: publicUser(req.user) });
+  res.json({ user: publicUser(user) });
 }));
 
 // ---------- customer ----------
 const customer = requireAuth('customer');
 app.patch('/api/me', customer, route((req, res) => {
-  const { addresses, favourites, name } = req.body || {};
+  const { addresses, favourites, name, email } = req.body || {};
   if (name !== undefined) {
-    const problem = validateSignup({ name, mobile: req.user.mobile, pin: '' }).name;
-    if (problem) fail(400, problem);
+    const problem = validateName(name);
+    if (problem) badFields({ name: problem });
     req.user.name = name.trim().replace(/\s+/g, ' ');
+  }
+  if (email !== undefined) {
+    const problem = validateEmail(email);
+    const owner = findUserByEmail(email);
+    if (problem) badFields({ email: problem });
+    if (owner && owner !== req.user) badFields({ email: 'This email already has a login' }, 409);
+    req.user.email = normalizeEmail(email);
   }
   if (addresses !== undefined) {
     if (!Array.isArray(addresses) || addresses.length > 5) fail(400, 'You can save up to 5 addresses');

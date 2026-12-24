@@ -1,12 +1,12 @@
 // Super admin: hotels, hotel logins, customer logins, coupons, all-hotel sales, activity, backup.
 import { Router } from 'express';
 import { db, orders, prepareFoods, hotelDefaults, save } from './store.js';
-import { ApiError, audit, cleanText, endSessionsFor, fail, findHotel, findUserByMobile, hashPin, newId, randomPin, requireAuth, route } from './lib.js';
+import { ApiError, audit, cleanText, endSessionsFor, fail, findHotel, findUserByEmail, findUserByMobile, hashPassword, newId, randomCode, randomPassword, requireAuth, route } from './lib.js';
 import { isSale, openShift } from './orders.js';
 import { dateRange, readHotel, shiftView } from './hotel.js';
 import { salesReport } from './reports.js';
 import { addDays, istDate, round2 } from '../../shared/pricing.js';
-import { normalizeMobile, validateMobile, validateName } from '../../shared/validation.js';
+import { normalizeEmail, normalizeMobile, validateEmail, validateMobile, validateName } from '../../shared/validation.js';
 
 export const admin = Router();
 admin.use(requireAuth('superadmin'));
@@ -20,6 +20,7 @@ admin.get('/overview', route((_req, res) => {
     today: salesReport(null, day, day).totals,
     week: all.totals, days: all.days, topItems: all.items.slice(0, 8).map(({ hours: _h, ...i }) => i),
     customers: db.users.filter((u) => u.role === 'customer').length,
+    resetRequests: { hotel: db.users.filter((u) => u.role === 'hotel' && u.resetRequestedAt).length, customer: db.users.filter((u) => u.role === 'customer' && u.resetRequestedAt).length },
     newCustomers: db.users.filter((u) => u.role === 'customer' && istDate(u.createdAt) >= weekAgo).length,
     hotels: db.restaurants.map((h) => {
       const shift = openShift(h.id);
@@ -74,8 +75,8 @@ admin.patch('/hotels/:id', route((req, res) => {
 
 // ---------- logins (hotel and customer) ----------
 const view = (u, stats) => ({
-  id: u.id, name: u.name, mobile: u.mobile, role: u.role, hotelId: u.hotelId, hotelName: findHotel(u.hotelId)?.name, blocked: Boolean(u.blocked), mustChangePin: Boolean(u.mustChangePin),
-  createdAt: u.createdAt, lastLoginAt: u.lastLoginAt || null, ...(stats || {}),
+  id: u.id, name: u.name, mobile: u.mobile, email: u.email || '', role: u.role, hotelId: u.hotelId, hotelName: findHotel(u.hotelId)?.name, blocked: Boolean(u.blocked), mustChangePassword: Boolean(u.mustChangePin),
+  createdAt: u.createdAt, lastLoginAt: u.lastLoginAt || null, resetRequestedAt: u.resetRequestedAt || null, ...(stats || {}),
 });
 admin.get('/users', route((req, res) => {
   const role = req.query.role === 'hotel' ? 'hotel' : 'customer';
@@ -96,23 +97,28 @@ function readLogin(body, existing) {
   const mobile = normalizeMobile(body.mobile);
   const taken = !mobileError && findUserByMobile(mobile);
   if (taken && taken.id !== existing?.id) fields.mobile = 'This mobile number already has a login';
+  const email = normalizeEmail(body.email);
+  const emailError = validateEmail(email);
+  if (emailError) fields.email = emailError;
+  const emailTaken = email && !emailError && findUserByEmail(email);
+  if (emailTaken && emailTaken.id !== existing?.id) fields.email = 'This email already has a login';
   if (Object.keys(fields).length) throw new ApiError(400, Object.values(fields)[0], { fields });
-  return { name: body.name.trim().replace(/\s+/g, ' '), mobile };
+  return { name: body.name.trim().replace(/\s+/g, ' '), mobile, email };
 }
-// New logins and resets get a one-time PIN: it is shown once, and must be changed at first sign-in.
+// New logins get a one-time password: it is shown once, and must be changed at the first sign-in.
 admin.post('/users', route(async (req, res) => {
   const body = req.body || {};
   if (!['hotel', 'customer'].includes(body.role)) fail(400, 'Choose hotel or customer');
   readLogin(body);
   if (body.role === 'hotel' && !findHotel(body.hotelId)) fail(400, 'Choose a hotel for this login');
-  const pin = randomPin(body.mobile);
-  const hashed = await hashPin(pin);
-  const { name, mobile } = readLogin(body); // again, in case the number was taken while hashing
-  const user = { id: newId('u'), name, mobile, role: body.role, ...(body.role === 'hotel' ? { hotelId: body.hotelId } : {}), createdAt: new Date().toISOString(), mustChangePin: true, ...hashed };
+  const password = randomPassword();
+  const hashed = await hashPassword(password);
+  const { name, mobile, email } = readLogin(body); // again, in case the number was taken while hashing
+  const user = { id: newId('u'), name, mobile, email, role: body.role, ...(body.role === 'hotel' ? { hotelId: body.hotelId } : {}), createdAt: new Date().toISOString(), mustChangePin: true, ...hashed };
   db.users.push(user);
   audit(req.user, `${body.role === 'hotel' ? 'Hotel' : 'Customer'} login created`, `${name} (${mobile})`, user.hotelId);
   save();
-  res.status(201).json({ user: view(user), pin });
+  res.status(201).json({ user: view(user), password });
 }));
 const target = (req) => {
   const user = db.users.find((u) => u.id === req.params.id && u.role !== 'superadmin');
@@ -121,8 +127,8 @@ const target = (req) => {
 admin.patch('/users/:id', route((req, res) => {
   const user = target(req);
   const body = req.body || {};
-  if (body.name !== undefined || body.mobile !== undefined) {
-    const next = readLogin({ name: body.name ?? user.name, mobile: body.mobile ?? user.mobile }, user);
+  if (body.name !== undefined || body.mobile !== undefined || body.email !== undefined) {
+    const next = readLogin({ name: body.name ?? user.name, mobile: body.mobile ?? user.mobile, email: body.email ?? user.email }, user);
     if (next.mobile !== user.mobile) { audit(req.user, 'Login number changed', `${user.name}: ${user.mobile} to ${next.mobile}`, user.hotelId); endSessionsFor(user.id); }
     Object.assign(user, next);
   }
@@ -138,14 +144,17 @@ admin.patch('/users/:id', route((req, res) => {
   save();
   res.json(view(user));
 }));
-admin.post('/users/:id/reset-pin', route(async (req, res) => {
+// The person types this code on the forgot-password page together with a new password. Their old
+// password keeps working until then, so a false request cannot lock anyone out.
+admin.post('/users/:id/reset-code', route(async (req, res) => {
   const user = target(req);
-  const pin = randomPin(user.mobile);
-  Object.assign(user, await hashPin(pin), { mustChangePin: true });
-  endSessionsFor(user.id);
-  audit(req.user, 'Password reset', `${user.name} (${user.mobile})`, user.hotelId);
+  if (user.blocked) fail(409, 'Unblock this login first');
+  const code = randomCode();
+  user.reset = { ...(await hashPassword(code)), expiresAt: Date.now() + 24 * 60 * 60 * 1000, tries: 0 };
+  delete user.resetRequestedAt;
+  audit(req.user, 'Reset code given', `${user.name} (${user.mobile})`, user.hotelId);
   save();
-  res.json({ user: view(user), pin });
+  res.json({ user: view(user), code });
 }));
 admin.get('/users/:id/orders', route((req, res) => res.json(orders.filter((o) => o.userId === target(req).id).slice(-100).reverse())));
 
@@ -192,5 +201,5 @@ admin.get('/audit', route((_req, res) => res.json(db.audit.slice(-300).reverse()
 admin.get('/backup', route((req, res) => {
   audit(req.user, 'Backup downloaded', `${orders.length} bills`);
   save();
-  res.json({ madeAt: new Date().toISOString(), ...db, sessions: undefined, attempts: undefined, users: db.users.map(({ salt: _s, passwordHash: _p, envPin: _e, envMobile: _m, ...u }) => u), orders });
+  res.json({ madeAt: new Date().toISOString(), ...db, sessions: undefined, attempts: undefined, users: db.users.map(({ salt: _s, passwordHash: _p, envPin: _e, envMobile: _m, reset: _r, ...u }) => u), orders });
 }));

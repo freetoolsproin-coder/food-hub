@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Banknote, BarChart3, Bell, Boxes, LogOut, Receipt, ReceiptText, Settings, UtensilsCrossed } from 'lucide-react';
+import { Banknote, BarChart3, Bell, Boxes, KeyRound, LogOut, Receipt, ReceiptText, Settings, Store, UtensilsCrossed } from 'lucide-react';
 import { Dialog, Notice, go, useLoad, useToast } from '../ui.jsx';
-import { ChangePin } from '../LoginPage.jsx';
+import { ChangePassword } from '../LoginPage.jsx';
+import Shell from '../Shell.jsx';
 import Billing from './Billing.jsx';
 import OnlineOrders from './OnlineOrders.jsx';
 import Bills from './Bills.jsx';
@@ -12,8 +13,8 @@ import MenuPage from './MenuPage.jsx';
 import HotelSettings from './HotelSettings.jsx';
 
 const pages = [
-  ['billing', 'Billing', Receipt, Billing], ['orders', 'Online orders', Bell, OnlineOrders], ['bills', 'Past bills', ReceiptText, Bills], ['sales', 'Sales', BarChart3, Sales],
-  ['cash', 'Cash', Banknote, Cash], ['stock', 'Stock', Boxes, Stock], ['menu', 'Menu', UtensilsCrossed, MenuPage], ['settings', 'Settings', Settings, HotelSettings],
+  ['billing', 'Billing', Receipt, Billing], ['orders', 'Orders', Bell, OnlineOrders], ['cash', 'Cash', Banknote, Cash], ['sales', 'Sales', BarChart3, Sales],
+  ['bills', 'Past bills', ReceiptText, Bills], ['stock', 'Stock', Boxes, Stock], ['menu', 'Menu', UtensilsCrossed, MenuPage], ['settings', 'Settings', Settings, HotelSettings],
 ];
 
 // Two short beeps when a new online order arrives.
@@ -46,24 +47,16 @@ export default function HotelApp({ session, path, base, hotelId, asAdmin }) {
   }, [waiting > 0]);
 
   const Page = page[3];
+  const h = info.data?.hotel;
   return (
-    <div className="console">
-      <aside className="side">
-        <div className="side-name"><b>{info.data?.hotel.name || session.user.hotelName || 'Hotel'}</b><span>{asAdmin ? 'Opened by super admin' : session.user.name}</span></div>
-        <nav aria-label="Hotel pages">{pages.map(([id, label, Icon]) => (
-          <a key={id} href={`#/${base}/${id}`} aria-current={page[0] === id ? 'page' : undefined}><Icon size={19} /><span>{label}</span>{id === 'orders' && waiting > 0 && <em aria-label={`${waiting} new`}>{waiting}</em>}</a>))}</nav>
-        <div className="side-foot">
-          {asAdmin ? <button onClick={() => go('admin/hotels')}><LogOut size={17} /><span>Back to super admin</span></button> : <>
-            <button onClick={() => setAccount(true)}><Settings size={17} /><span>Change password</span></button>
-            <button onClick={() => session.signOut()}><LogOut size={17} /><span>Sign out</span></button></>}
-        </div>
-      </aside>
-      <main className="work">
-        {info.error && <Notice>{info.error}</Notice>}
-        {info.data && <Page call={call} hotel={info.data.hotel} info={info.data} refresh={info.reload} toast={toast} base={base} token={session.token} />}
-      </main>
-      {account && <Dialog title="Change password" onClose={() => setAccount(false)}><ChangePin token={session.token} user={session.user} onDone={(u) => { session.setUser(u); setAccount(false); toast.show('Password changed'); }} /></Dialog>}
+    <Shell theme="hotel" Icon={Store} title={h?.name || session.user.hotelName || 'Hotel'} sub={asAdmin ? 'Opened by super admin' : session.user.name} current={page[0]}
+      nav={pages.map(([id, label, Icon]) => ({ id, label, Icon, href: `#/${base}/${id}`, count: id === 'orders' ? waiting : 0 }))}
+      actions={asAdmin ? [{ label: 'Back to super admin', Icon: LogOut, onClick: () => go('admin/hotels') }] : [{ label: 'Change password', Icon: KeyRound, onClick: () => setAccount(true) }, { label: 'Sign out', Icon: LogOut, onClick: () => session.signOut() }]}
+      top={h && <>{waiting > 0 && <a className="pill hot" href={`#/${base}/orders`}>{waiting} new {waiting === 1 ? 'order' : 'orders'}</a>}<a className={`pill ${info.data.drawerOpen ? 'on' : ''}`} href={`#/${base}/cash`}>Drawer {info.data.drawerOpen ? 'open' : 'closed'}</a><a className={`pill ${h.acceptingOnline ? 'on' : ''}`} href={`#/${base}/settings`}>Online {h.acceptingOnline ? 'on' : 'paused'}</a></>}>
+      {info.error && <Notice>{info.error}</Notice>}
+      {info.data ? <Page call={call} hotel={h} info={info.data} refresh={info.reload} toast={toast} base={base} token={session.token} /> : !info.error && <div className="skeleton" aria-label="Loading"><i /><i /><i /></div>}
+      {account && <Dialog title="Change password" onClose={() => setAccount(false)}><ChangePassword token={session.token} user={session.user} onDone={(u) => { session.setUser(u); setAccount(false); toast.show('Password changed'); }} /></Dialog>}
       {toast.node}
-    </div>
+    </Shell>
   );
 }

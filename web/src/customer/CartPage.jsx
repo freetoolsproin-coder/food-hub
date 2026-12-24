@@ -57,7 +57,7 @@ export default function CartPage({ session, cart, setCart, lines, subtotal, chan
     } catch (error) { if (error.fields) { setErrors(error.fields); if (error.fields.coupon) setCouponError(error.fields.coupon); } setProblem(error.message); onMenuChanged(); coupons.reload(); setBusy(false); }
   }
 
-  if (!lines.length) return <div className="cust-page"><h1>Your cart</h1><Empty title="Your cart is empty">Add something from the menu.</Empty><button className="btn" onClick={() => go('')}>See the menu</button></div>;
+  if (!lines.length) return <div className="cust-page"><h1>Your cart</h1><Empty title="Your cart is empty">Add something from the menu.<br /><button className="btn" onClick={() => go('')}>See the menu</button></Empty></div>;
   return (
     <form className="cust-page cart" onSubmit={place} noValidate>
       <div>

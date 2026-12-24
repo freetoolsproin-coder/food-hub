@@ -8,6 +8,7 @@ const TZ = { timeZone: 'Asia/Kolkata' };
 export const time = (at) => new Date(at).toLocaleTimeString('en-IN', { ...TZ, hour: 'numeric', minute: '2-digit' }).toUpperCase();
 export const day = (at) => new Date(at.length === 10 ? `${at}T00:00:00+05:30` : at).toLocaleDateString('en-IN', { ...TZ, day: 'numeric', month: 'short' });
 export const dayTime = (at) => (at ? `${day(at)}, ${time(at)}` : '');
+export const greeting = () => { const h = Number(new Date().toLocaleString('en-GB', { ...TZ, hour: '2-digit', hour12: false })); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 export const today = () => istDate(new Date());
 export const hourLabel = (h) => `${h % 12 || 12}${h < 12 ? 'am' : 'pm'}`;
 export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -92,3 +93,14 @@ export function download(name, text, type = 'text/csv') {
 export const csv = (rows) => rows.map((r) => r.map((c) => { const s = String(c ?? ''); return `"${(typeof c === 'string' && /^[=+\-@\t]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`; }).join(',')).join('\r\n');
 
 export const lineDetail = (i) => [...(i.addons || []).map((a) => a.name), i.spice ? `${i.spice} spice` : '', i.note || ''].filter(Boolean).join(', ');
+
+// A table that becomes one card per row on a phone. The column names are copied onto the cells, so
+// each value keeps its label there.
+export function Rows({ children }) {
+  const box = useRef(null);
+  useEffect(() => {
+    const names = [...box.current.querySelectorAll('thead th')].map((t) => t.textContent);
+    box.current.querySelectorAll('tbody tr').forEach((r) => [...r.cells].forEach((c, i) => { if (c.dataset.l !== names[i]) c.dataset.l = names[i] || ''; }));
+  });
+  return <div className="scroll rows" ref={box}>{children}</div>;
+}

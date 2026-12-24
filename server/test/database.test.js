@@ -24,10 +24,10 @@ before(async () => { if (url) await Promise.all([start(A), start(B)]); });
 after(async () => { await Promise.all(Object.keys(servers).map((p) => (servers[p].exitCode === null && !servers[p].killed ? stop(p) : null))); });
 
 test('two copies share logins, bills and stock', { skip: !url }, async () => {
-  const first = await api(A, 'POST', '/auth/login', null, { mobile: '9811111102', pin: '592814', portal: 'hotel' });
+  const first = await api(A, 'POST', '/auth/login', null, { mobile: '9811111102', password: '592814', portal: 'hotel' });
   assert.equal(first.status, 200);
   hotel = first.body.token;
-  assert.equal((await api(B, 'POST', '/auth/change-pin', hotel, { currentPin: '592814', newPin: '640275' })).status, 200, 'the other copy knows the session');
+  assert.equal((await api(B, 'POST', '/auth/change-password', hotel, { currentPassword: '592814', newPassword: 'counter42x' })).status, 200, 'the other copy knows the session');
   assert.equal((await api(A, 'POST', '/hotel/cash/open', hotel, { openingCash: 0 })).status, 201);
   await api(B, 'POST', '/hotel/stock', hotel, { changes: [{ id: 'idly', stock: 10 }] });
   const sell = (port, i) => api(port, 'POST', '/hotel/bills', hotel, { requestId: `request-${i}`, type: 'Takeaway', items: [{ id: 'idly', qty: 1 }], payments: [{ mode: 'Cash', amount: 50 }] });
@@ -40,7 +40,7 @@ test('two copies share logins, bills and stock', { skip: !url }, async () => {
 });
 
 test('wrong tries are counted across copies', { skip: !url }, async () => {
-  const tries = await Promise.all(Array.from({ length: 12 }, (_, i) => api(i % 2 ? A : B, 'POST', '/auth/login', null, { mobile: '9811111101', pin: '999111', portal: 'superadmin' })));
+  const tries = await Promise.all(Array.from({ length: 12 }, (_, i) => api(i % 2 ? A : B, 'POST', '/auth/login', null, { mobile: '9811111101', password: 'wrongpass1', portal: 'superadmin' })));
   assert.equal(tries.filter((r) => r.status === 401).length, 5);
 });
 
@@ -48,7 +48,7 @@ test('a new copy finds everything', { skip: !url }, async () => {
   await Promise.all([stop(A), stop(B)]);
   await start(A);
   assert.equal((await api(A, 'GET', '/hotel/bills', hotel)).body.total, 10);
-  assert.equal((await api(A, 'POST', '/auth/login', null, { mobile: '9811111102', pin: '640275', portal: 'hotel' })).status, 200);
+  assert.equal((await api(A, 'POST', '/auth/login', null, { mobile: '9811111102', password: 'counter42x', portal: 'hotel' })).status, 200);
 });
 
 test('an unreachable database gives a clear error', { skip: !url }, async () => {

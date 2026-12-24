@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { MessageCircle, Printer } from 'lucide-react';
-import { Dialog, Empty, Notice, RangePicker, dayTime, lineDetail, money, today, useLoad } from '../ui.jsx';
+import { Dialog, Empty, Notice, RangePicker, dayTime, lineDetail, money, today, useLoad, Rows } from '../ui.jsx';
 import { printBill, printKitchen } from './print.js';
 import { ReasonDialog } from './OnlineOrders.jsx';
 
@@ -22,8 +22,8 @@ export default function Bills({ call, hotel, refresh, toast }) {
       <header className="page-head"><h1>Past bills</h1></header>
       <div className="filters"><RangePicker range={range} onChange={setRange} /><input type="search" placeholder="Bill number, token, name or mobile" aria-label="Search bills" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       <Notice>{list.error}</Notice>
-      {list.data && !list.data.bills.length ? <Empty title="No bills found">Try other dates or clear the search.</Empty> : <div className="scroll"><table className="table click"><thead><tr><th>Bill</th><th>Time</th><th>Type</th><th>Items</th><th>Paid by</th><th className="n">Total</th></tr></thead>
-        <tbody>{list.data?.bills.map((o) => <tr key={o.id} className={cancelled(o) ? 'void' : ''} onClick={() => setOpen(o)}><td><button className="text">{o.billNo || `Token ${o.token}`}</button></td><td>{dayTime(o.createdAt)}</td><td>{o.type}{o.table ? `, table ${o.table}` : ''}</td><td className="clip">{o.items.map((i) => `${i.qty} ${i.name}`).join(', ')}</td><td>{cancelled(o) ? 'Cancelled' : (o.payments || []).map((p) => p.mode).join(' + ') || o.status}</td><td className="n">{money(o.total)}</td></tr>)}</tbody></table></div>}
+      {list.data && !list.data.bills.length ? <Empty title="No bills found">Try other dates or clear the search.</Empty> : <Rows><table className="table click"><thead><tr><th>Bill</th><th>Time</th><th>Type</th><th>Items</th><th>Paid by</th><th className="n">Total</th></tr></thead>
+        <tbody>{list.data?.bills.map((o) => <tr key={o.id} className={cancelled(o) ? 'void' : ''} onClick={() => setOpen(o)}><td><button className="text">{o.billNo || `Token ${o.token}`}</button></td><td>{dayTime(o.createdAt)}</td><td>{o.type}{o.table ? `, table ${o.table}` : ''}</td><td className="clip">{o.items.map((i) => `${i.qty} ${i.name}`).join(', ')}</td><td>{cancelled(o) ? 'Cancelled' : (o.payments || []).map((p) => p.mode).join(' + ') || o.status}</td><td className="n">{money(o.total)}</td></tr>)}</tbody></table></Rows>}
       {list.data?.total > 300 && <p className="tip">Showing the latest 300 of {list.data.total}. Choose fewer days to see the rest.</p>}
       {open && !cancelling && <Dialog title={open.billNo || `Token ${open.token}`} onClose={() => setOpen(null)}>
         {cancelled(open) && <Notice>Cancelled: {open.voided?.reason || open.cancelReason}{open.voided ? ` (${open.voided.by}, ${dayTime(open.voided.at)})` : ''}</Notice>}

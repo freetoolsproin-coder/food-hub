@@ -9,12 +9,10 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { restaurants as seedRestaurants, foods as seedFoods, foodExtras, CATALOGUE_VERSION } from '../../shared/catalogue.js';
+import { restaurants as seedRestaurants, foods as seedFoods, foodExtras, isWrongPhoto, CATALOGUE_VERSION } from '../../shared/catalogue.js';
 import { SEED_COUPONS, istDate } from '../../shared/pricing.js';
 
 const serverDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-// Vercel puts a prefix in front of the names when one is typed while connecting the database,
-// for example DATABASE_URL_DATABASE_URL, so any setting ending in one of these names is accepted.
 const envNames = Object.keys(process.env).filter((name) => process.env[name]);
 const databaseUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL
   || process.env[envNames.find((name) => name.endsWith('_DATABASE_URL')) || envNames.find((name) => name.endsWith('_POSTGRES_URL'))] || '';
@@ -58,6 +56,7 @@ function upgrade(stored) {
     data.catalogueVersion = CATALOGUE_VERSION;
     console.log(`Menu: added ${fresh.length} new dishes (version ${CATALOGUE_VERSION}).`);
   }
+  for (const food of data.foods) if (isWrongPhoto(food)) food.image = '';
   for (const hotel of data.restaurants) {
     for (const [key, value] of Object.entries(hotelDefaults)) if (hotel[key] === undefined) hotel[key] = value;
     prepareFoods(data.foods, hotel.id);

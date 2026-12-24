@@ -1,14 +1,14 @@
 /* Dish page. Everything else is in app.css, which also holds the colours and fonts. */
 .page{max-width:1100px;margin:28px auto 80px;padding:0 20px}
-.panel{background:#fff;border:1px solid var(--line);border-radius:6px;padding:22px}
+.panel{background:#fff;border:1px solid var(--line);border-radius:12px;padding:22px}
 .empty{padding:55px 20px;text-align:center;color:var(--muted)}
 .back{border:0;background:none;color:var(--maroon);font-weight:700;padding:0;display:inline-flex;gap:6px;align-items:center}
-.primary{border:0;background:var(--maroon);color:#fff;border-radius:6px;padding:12px 20px;display:inline-flex;align-items:center;gap:8px;font-weight:700}
+.primary{border:0;background:var(--maroon);color:#fff;border-radius:12px;padding:12px 20px;display:inline-flex;align-items:center;gap:8px;font-weight:700}
 .primary:disabled{opacity:.5}
 .rating{display:inline-flex;align-items:center;gap:4px;background:#e6f3ea;color:#17683a;padding:3px 7px;border-radius:4px;font-weight:700;font-size:13px}
 .tag{position:absolute;background:var(--maroon);color:#fff;font-weight:700}
-.add{border:1px solid var(--maroon);color:var(--maroon);background:#fff;border-radius:6px;padding:6px 12px;display:flex;align-items:center;gap:5px;font-weight:700}
-.qty{display:flex;align-items:center;border:1px solid var(--line);border-radius:6px}
+.add{border:1px solid var(--maroon);color:var(--maroon);background:#fff;border-radius:12px;padding:6px 12px;display:flex;align-items:center;gap:5px;font-weight:700}
+.qty{display:flex;align-items:center;border:1px solid var(--line);border-radius:12px}
 .link-btn{border:0;background:none;color:var(--maroon);font-weight:700;display:inline-flex;align-items:center;gap:6px}
 /* ---------- dish details page ---------- */
 .food-photo img,.food-title h3{cursor:pointer}
@@ -28,7 +28,7 @@
 .veg-mark{width:13px;height:13px;border:1.5px solid;display:inline-grid;place-items:center;border-radius:2px;flex:none}
 .veg-mark i{width:6px;height:6px;border-radius:50%;background:currentColor}
 .veg-mark.is-veg{color:#1c8a47}.veg-mark.is-nonveg{color:#c0392b}
-.dish-summary h1{font-size:34px;line-height:1.15;margin:14px 0 10px;color:#2b211b}
+.dish-summary h1{font-size:38px;line-height:1.15;margin:14px 0 10px;color:#2b211b}
 .dish-meta{display:flex;flex-wrap:wrap;gap:16px;align-items:center;font-size:13px;color:#6d5f56}
 .dish-meta span{display:inline-flex;align-items:center;gap:5px}
 .dish-desc{font-size:15px;line-height:1.7;color:#5d514a;margin:18px 0 22px}

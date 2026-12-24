@@ -1,6 +1,6 @@
 # FoodHub: hotel billing and online ordering
 
-One app with three separate logins. The mobile number is the user name and each number can have only one login. The password is 6 digits.
+One app with three separate logins. The mobile number is the user name and each number can have only one login. Email is optional and can also be used to sign in. The password is 8 to 12 characters with at least one letter and one number.
 
 | Login | Page | What it does |
 |---|---|---|
@@ -30,7 +30,8 @@ Phones and tablets on the same Wi-Fi can open `http://<computer-ip>:5173`.
 - **GST** is added only after you fill in the GSTIN in Settings. Until then bills show no GST. Check the rate with your accountant.
 - **Bills are never deleted.** A cancelled bill stays in the list with the reason; cash goes out of the drawer as a refund and stock is put back.
 - Bill numbers run in order for each hotel and financial year, for example `FH/2627/00001`.
-- **Passwords:** 5 wrong tries lock a number for 15 minutes. Easy ones like 123456 are refused. The super admin resets hotel and customer passwords. To reset the super admin password, change `SUPERADMIN_PIN` in `server/.env` and restart (`HOTEL_PIN` does the same for the first hotel login).
+- **Passwords:** 5 wrong tries lock a number for 15 minutes. Easy ones like 123456 are refused. A login that still has an old 6-digit password can sign in once with it and is then asked for a new one.
+- **Forgot password:** the person asks on the sign-in page, and the super admin sees the request under Users or Hotel logins. **Reset password** there gives a 6-digit code that works for 24 hours. Call the person on their registered number and read it out; they type it with a new password. To send codes by email instead, set `RESEND_API_KEY` and `MAIL_FROM` (an account at resend.com). To reset the super admin password, change `SUPERADMIN_PASSWORD` in `server/.env` (or `SUPERADMIN_PIN`, if that is the name already there) and restart.
 - The server checks every price, coupon and stock count again when a bill or order is saved.
 
 ## Where the data is
@@ -44,7 +45,7 @@ Phones and tablets on the same Wi-Fi can open `http://<computer-ip>:5173`.
 
 ## Put it on Vercel
 1. Vercel > your project > **Storage** > create a **Neon** database (pick the region nearest to India, for example Singapore) and connect it to the project. This adds `DATABASE_URL`.
-2. **Settings > Environment Variables**: add `SUPERADMIN_MOBILE`, `SUPERADMIN_PIN`, `HOTEL_MOBILE` and `HOTEL_PIN` for Production. Simple PINs like 123456 are refused online.
+2. **Settings > Environment Variables**: add `SUPERADMIN_MOBILE`, `SUPERADMIN_PASSWORD`, `HOTEL_MOBILE` and `HOTEL_PASSWORD` for Production. The older names ending in `_PIN` also work. Easy passwords are refused online.
 3. **Deployments > latest > Redeploy.** Settings only take effect after a redeploy.
 
 The online database starts with the sample menu and is separate from the hotel's computer. To make the computer use the same data, run `npm install`, put the same `DATABASE_URL` and the same login settings in `server/.env`, and restart.

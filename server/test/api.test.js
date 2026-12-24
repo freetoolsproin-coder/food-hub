@@ -27,7 +27,8 @@ async function api(method, url, token, body, headers = {}) {
 }
 let n = 0;
 const rid = () => `request-${++n}-${Date.now()}`;
-const login = (mobile, pin, portal) => api('POST', '/auth/login', null, { mobile, pin, portal });
+const login = (mobile, password, portal, email) => api('POST', '/auth/login', null, { mobile, password, portal, email });
+const change = (token, currentPassword, newPassword) => api('POST', '/auth/change-password', token, { currentPassword, newPassword });
 const t = {};
 before(async () => {
   // Start from a version 2 data file with an edited price, a deleted dish and an old email login.
@@ -47,38 +48,42 @@ test('menu upgrade keeps edited prices and deletions; new dishes start hidden', 
   assert.equal(new Set(body.map((f) => f.code)).size, body.length);
 });
 
-test('first sign-in must set a new PIN, and portals are separate', async () => {
+test('first sign-in must set a new password, and portals are separate', async () => {
   assert.equal((await login('9000000001', '482913', 'customer')).status, 403);
   const a = await login('+91 90000 00001', '482913', 'superadmin');
-  assert.equal(a.body.user.mustChangePin, true);
-  assert.equal((await api('GET', '/admin/overview', a.body.token)).body.code, 'change-pin');
-  assert.equal((await api('POST', '/auth/change-pin', a.body.token, { currentPin: '482913', newPin: '123456' })).status, 400);
-  assert.equal((await api('POST', '/auth/change-pin', a.body.token, { currentPin: '482913', newPin: '730184' })).status, 200);
+  assert.equal(a.body.user.mustChangePassword, true);
+  assert.equal((await api('GET', '/admin/overview', a.body.token)).body.code, 'change-password');
+  assert.equal((await change(a.body.token, '482913', '123456')).status, 400);
+  assert.equal((await change(a.body.token, '482913', 'adminpass7')).status, 200);
   t.admin = a.body.token;
   assert.equal((await api('GET', '/admin/overview', t.admin)).status, 200);
   const h = await login('9000000002', '592814', 'hotel');
-  await api('POST', '/auth/change-pin', h.body.token, { currentPin: '592814', newPin: '640275' });
+  await change(h.body.token, '592814', 'counter42x');
   t.hotel = h.body.token;
 });
 
-test('sign-up rules: unique mobile, 6-digit PIN', async () => {
-  const up = (mobile, pin) => api('POST', '/auth/signup', null, { name: 'Ravi Kumar', mobile, pin });
-  assert.equal((await up('12345', '582914')).status, 400);
-  assert.equal((await up('9876501234', '58291')).status, 400);
-  assert.equal((await up('9876501234', '111111')).status, 400);
-  const ok = await up('9876501234', '582914');
+test('sign-up rules: unique mobile and email, 8-12 characters and numbers', async () => {
+  const up = (mobile, password, email) => api('POST', '/auth/signup', null, { name: 'Ravi Kumar', mobile, password, email });
+  assert.equal((await up('12345', 'tiffin2026')).status, 400);
+  for (const bad of ['', 'abc12', 'abcdefgh', '12345678', 'abcdefgh12345', 'has space1', 'password1', 'ravi2026', 'x501234x']) assert.ok((await up('9876501234', bad)).body.fields?.password, `accepted "${bad}"`);
+  assert.ok((await up('9876501234', 'tiffin2026', 'not-an-email')).body.fields.email);
+  const ok = await up('9876501234', 'tiffin2026', 'Ravi@Example.com');
   assert.equal(ok.status, 201);
   assert.equal(ok.body.user.role, 'customer');
   t.customer = ok.body.token;
-  assert.equal((await up('+919876501234', '582914')).status, 409);
-  assert.equal((await up('9000000002', '582914')).status, 409, 'unique across roles');
-  t.other = (await up('9876501235', '582914')).body.token;
+  assert.equal((await up('+919876501234', 'tiffin2026')).status, 409);
+  assert.equal((await up('9000000002', 'tiffin2026')).status, 409, 'unique across roles');
+  assert.ok((await up('9876501236', 'tiffin2026', 'ravi@example.com')).body.fields.email);
+  assert.equal((await login('', 'tiffin2026', 'customer', 'ravi@example.com')).status, 200, 'email alone works');
+  assert.equal((await login('9876501234', 'tiffin2026', 'customer', 'someone@else.com')).status, 401, 'number and email must belong together');
+  t.other = (await up('9876501235', 'tiffin2026')).body.token;
 });
 
-test('five wrong PINs lock the number, even in parallel', async () => {
-  const tries = await Promise.all(Array.from({ length: 12 }, () => login('9876501235', '999111', 'customer')));
+test('five wrong passwords lock the number, even in parallel', async () => {
+  const tries = await Promise.all(Array.from({ length: 12 }, () => login('9876501235', 'wrongpass1', 'customer')));
   assert.equal(tries.filter((r) => r.status === 401).length, 5);
-  assert.equal((await login('9876501235', '582914', 'customer')).status, 429);
+  assert.ok(tries.some((r) => /4 tries left/.test(r.body.error)));
+  assert.equal((await login('9876501235', 'tiffin2026', 'customer')).status, 429);
 });
 
 test('roles cannot reach each other', async () => {
@@ -182,10 +187,10 @@ test('super admin: hotels, logins, reset, block, coupons, any hotel', async () =
   const foods = (await api('GET', '/hotel/foods', t.admin, null, { 'X-Hotel-Id': h.body.id })).body;
   assert.ok(foods.length >= 108);
   const made = await api('POST', '/admin/users', t.admin, { role: 'hotel', name: 'Counter Two', mobile: '9000000003', hotelId: h.body.id });
-  assert.match(made.body.pin, /^\d{6}$/);
-  const s = await login('9000000003', made.body.pin, 'hotel');
+  assert.match(made.body.password, /^[a-z]{4}\d{4}[a-z]{2}$/);
+  const s = await login('9000000003', made.body.password, 'hotel');
   assert.equal(s.body.user.hotelId, h.body.id);
-  await api('POST', '/auth/change-pin', s.body.token, { currentPin: made.body.pin, newPin: '905172' });
+  await change(s.body.token, made.body.password, 'secondhtl9');
   assert.equal((await api('GET', '/hotel/foods', s.body.token, null, { 'X-Hotel-Id': 'mahalaxmi' })).body[0].restaurantId, h.body.id, 'a hotel login cannot switch hotel');
   assert.equal((await api('PATCH', `/hotel/foods/idly`, s.body.token, { price: 1 })).status, 404);
   const customers = (await api('GET', '/admin/users?role=customer', t.admin)).body;
@@ -194,13 +199,35 @@ test('super admin: hotels, logins, reset, block, coupons, any hotel', async () =
   assert.equal(JSON.stringify(customers).includes('passwordHash'), false);
   await api('PATCH', `/admin/users/${ravi.id}`, t.admin, { blocked: true });
   assert.equal((await api('GET', '/orders', t.customer)).status, 401);
-  assert.equal((await login('9876501234', '582914', 'customer')).status, 403);
+  assert.equal((await login('9876501234', 'tiffin2026', 'customer')).status, 403);
   await api('PATCH', `/admin/users/${ravi.id}`, t.admin, { blocked: false });
   assert.equal((await api('POST', '/admin/coupons', t.admin, { code: 'TIFFIN10', type: 'percent', value: 10, minOrder: 100, maxDiscount: 40, description: '10% off' })).status, 201);
   assert.equal((await api('POST', '/admin/coupons', t.admin, { code: 'tiffin10', type: 'flat', value: 10, description: 'dup' })).status, 400);
   const backup = JSON.stringify((await api('GET', '/admin/backup', t.admin)).body);
   assert.equal(/passwordHash|envPin|"sessions"/.test(backup), false);
   assert.ok((await api('GET', '/admin/audit', t.admin)).body.length > 10);
+});
+
+test('forgot password: code and new password, and strangers learn nothing', async () => {
+  const ask = (mobile, portal) => api('POST', '/auth/forgot', null, { mobile, portal });
+  const reset = (code, password, mobile = '9876501234') => api('POST', '/auth/reset', null, { mobile, portal: 'customer', code, password });
+  const known = await ask('9876501234', 'customer');
+  const unknown = await ask('9876509999', 'customer');
+  assert.deepEqual([known.status, known.body], [unknown.status, unknown.body]);
+  assert.equal((await api('GET', '/admin/overview', t.admin)).body.resetRequests.customer, 1);
+  assert.ok((await reset('123456', 'newtiffin7')).body.fields.code, 'no code was given yet');
+  const ravi = (await api('GET', '/admin/users?role=customer', t.admin)).body.find((c) => c.mobile === '9876501234');
+  const { code } = (await api('POST', `/admin/users/${ravi.id}/reset-code`, t.admin)).body;
+  assert.equal((await login('9876501234', 'tiffin2026', 'customer')).status, 200, 'the old password works until the code is used');
+  const again = (await api('POST', `/admin/users/${ravi.id}/reset-code`, t.admin)).body.code;
+  assert.ok((await reset(code, 'newtiffin7')).body.fields.code || code === again, 'only the newest code works');
+  assert.ok((await reset(again, 'short1')).body.fields.password);
+  assert.ok((await reset(again, 'tiffin2026')).body.fields.password, 'same as the old password');
+  assert.equal((await reset(again, 'newtiffin7')).status, 200);
+  assert.ok((await reset(again, 'newtiffin8')).body.fields.code, 'a code works once');
+  assert.equal((await login('9876501234', 'tiffin2026', 'customer')).status, 401);
+  assert.equal((await login('9876501234', 'newtiffin7', 'customer')).status, 200);
+  assert.equal(JSON.stringify((await api('GET', '/admin/backup', t.admin)).body).includes('"reset":'), false);
 });
 
 test('restart keeps everything, survives a half-written line, and numbering continues', { skip: database && 'files only' }, async () => {
@@ -222,15 +249,15 @@ test('restart keeps everything, survives a half-written line, and numbering cont
 });
 
 test('changing server/.env after the first start updates both logins', { skip: database && 'files only' }, async () => {
-  assert.equal((await login('9000000002', '640275', 'hotel')).status, 200, 'own password survives a restart');
+  assert.equal((await login('9000000002', 'counter42x', 'hotel')).status, 200, 'own password survives a restart');
   await stop();
   Object.assign(env, { SUPERADMIN_MOBILE: '9811111101', SUPERADMIN_PIN: '123456', HOTEL_MOBILE: '9811111102', HOTEL_PIN: '123456' });
   await start();
   const h = await login('9811111102', '123456', 'hotel');
-  assert.equal(h.status, 200); assert.equal(h.body.user.mustChangePin, true);
+  assert.equal(h.status, 200); assert.equal(h.body.user.mustChangePassword, true);
   assert.equal((await login('9811111101', '123456', 'superadmin')).status, 200);
-  assert.equal((await login('9000000002', '640275', 'hotel')).status, 401, 'old number stops working');
-  assert.equal((await api('POST', '/auth/change-pin', h.body.token, { currentPin: '123456', newPin: '640275' })).status, 200);
+  assert.equal((await login('9000000002', 'counter42x', 'hotel')).status, 401, 'old number stops working');
+  assert.equal((await change(h.body.token, '123456', 'counter42x')).status, 200);
   await stop(); await start();
-  assert.equal((await login('9811111102', '640275', 'hotel')).status, 200, 'and is not reset again');
+  assert.equal((await login('9811111102', 'counter42x', 'hotel')).status, 200, 'and is not reset again');
 });

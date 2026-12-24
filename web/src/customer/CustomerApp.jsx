@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ClipboardList, ShoppingBag, User } from 'lucide-react';
+import { ClipboardList, House, ShoppingBag, UserRound } from 'lucide-react';
 import { apiRequest } from '../auth.js';
 import { Dialog, Empty, Notice, go, money, plural, useLoad, useToast } from '../ui.jsx';
 import LoginPage from '../LoginPage.jsx';
 import ProductDetails from '../ProductDetails.jsx';
-import MenuCard from './MenuCard.jsx';
+import Home from './Home.jsx';
 import CartPage from './CartPage.jsx';
 import Orders, { TrackOrder } from './Orders.jsx';
 import Account from './Account.jsx';
@@ -15,7 +15,10 @@ const readCart = () => { try { return { ...emptyCart, ...JSON.parse(localStorage
 
 export default function CustomerApp({ session, path }) {
   const toast = useToast();
-  const menu = useLoad(async () => { const [hotels, foods] = await Promise.all([apiRequest('/restaurants'), apiRequest('/foods')]); return { hotels, foods }; }, [], 60000);
+  // The last menu seen on this phone shows at once; the fresh one replaces it when it arrives.
+  const [saved] = useState(() => { try { return JSON.parse(localStorage.getItem('fh-menu')); } catch { return null; } });
+  const live = useLoad(async () => { const data = await apiRequest('/menu'); try { localStorage.setItem('fh-menu', JSON.stringify(data)); } catch { /* no space */ } return data; }, [], 60000);
+  const menu = { ...live, data: live.data || saved };
   const [chosen, setChosen] = useState(() => { try { return localStorage.getItem('fh-hotel') || ''; } catch { return ''; } });
   const [cart, setCart] = useState(readCart);
   const [swap, setSwap] = useState(null);
@@ -63,27 +66,29 @@ export default function CustomerApp({ session, path }) {
   }
 
   const view = path[0] || 'menu';
-  const needsLogin = ['login', 'orders', 'order', 'account'].includes(view) || view === 'checkout';
+  const needsLogin = ['login', 'signup', 'forgot', 'orders', 'order', 'account'].includes(view) || view === 'checkout';
   let page;
-  if (!session.user && needsLogin && !session.token) page = <LoginPage portal="customer" message={session.message} onSignedIn={(r) => { session.signedIn(r); if (view === 'login') go(count ? 'cart' : ''); if (view === 'checkout') go('cart'); }} />;
-  else if (menu.loading && !menu.data) page = <div className="cust-page"><p>Loading the menu…</p></div>;
+  if (!session.user && needsLogin && !session.token) return <LoginPage key={view} portal="customer" brand={hotel?.name} phone={hotel?.phone} start={['signup', 'forgot'].includes(view) ? view : 'login'} message={session.message} onSignedIn={(r) => { session.signedIn(r); if (['login', 'signup', 'forgot'].includes(view)) go(count ? 'cart' : ''); if (view === 'checkout') go('cart'); }} />;
+  else if (menu.loading && !menu.data) page = <div className="skeleton home-wait" aria-label="Loading the menu"><i /><i /><i /><i /></div>;
   else if (!hotel) page = <div className="cust-page"><Empty title={menu.error ? 'The menu could not load' : 'No hotel is open for orders'}>{menu.error}</Empty><button className="btn" onClick={menu.reload}>Try again</button></div>;
   else if (view === 'cart' || view === 'checkout') page = <CartPage {...{ session, cart, setCart, lines, subtotal, change, toast }} hotel={cartHotel || hotel} onPlaced={(o) => { setCart(emptyCart); menu.reload(); go(`order/${o.id}`); }} onMenuChanged={menu.reload} />;
   else if (view === 'orders') page = <Orders session={session} onReorder={reorder} />;
   else if (view === 'order') page = <TrackOrder key={path[1]} id={path[1]} session={session} onReorder={reorder} toast={toast} />;
-  else if (view === 'account' || view === 'login') page = session.user ? <Account session={session} toast={toast} /> : <div className="cust-page"><p>Opening…</p></div>;
+  else if (['account', 'login', 'signup', 'forgot'].includes(view)) page = session.user ? <Account session={session} toast={toast} /> : <div className="cust-page"><p>Opening…</p></div>;
   else if (view === 'dish') page = <ProductDetails dishId={path[1]} foods={foods} restaurants={hotels} cart={cart.lines} loading={menu.loading} onUpdateCart={change} onAddToCart={(id, options, qty) => change(lineKey(id, options), qty)} onOpen={(id) => go(`dish/${id}`)} onBack={() => go('')} onViewCart={() => go('cart')} />;
-  else page = <MenuCard {...{ hotel, hotels, foods: mine, lines, change, favourite, favourites }} onHotel={(id) => { setChosen(id); try { localStorage.setItem('fh-hotel', id); } catch { /* private window */ } }} />;
+  else page = <Home {...{ hotel, hotels, foods: mine, lines, change, favourite, favourites }} user={session.user} onHotel={(id) => { setChosen(id); try { localStorage.setItem('fh-hotel', id); } catch { /* private window */ } }} />;
 
   const status = hotelStatus(hotel);
+  const tabs = [['#/', 'Menu', House, ['menu', 'dish']], ['#/orders', 'Orders', ClipboardList, ['orders', 'order']], ['#/cart', 'Cart', ShoppingBag, ['cart', 'checkout']], [session.user ? '#/account' : '#/login', session.user ? session.user.name.split(' ')[0] : 'Sign in', UserRound, ['account']]];
+  const links = tabs.map(([href, label, Icon, views]) => <a key={href} href={href} aria-current={views.includes(view) ? 'page' : undefined}><i><Icon size={21} />{label === 'Cart' && count > 0 && <em key={count}>{count}</em>}</i><span>{label}</span></a>);
   return (
-    <div className="cust">
-      <header className="cust-top"><a className="cust-brand" href="#/"><b>{hotel?.name || 'FoodHub'}</b>{hotel && <span className={status.open ? 'open' : ''}>{status.open ? 'Open now' : status.reason}</span>}</a>
-        <nav aria-label="Your pages"><a href="#/orders" aria-current={view.startsWith('order') ? 'page' : undefined}><ClipboardList size={20} /><span>My orders</span></a><a href={session.user ? '#/account' : '#/login'} aria-current={view === 'account' ? 'page' : undefined}><User size={20} /><span>{session.user ? session.user.name.split(' ')[0] : 'Sign in'}</span></a><a className="cart-link" href="#/cart" aria-current={view === 'cart' ? 'page' : undefined}><ShoppingBag size={20} /><span>Cart</span>{count > 0 && <em>{count}</em>}</a></nav></header>
+    <div className="cust theme-user">
+      <header className="cust-top"><a className="cust-brand" href="#/"><b>{hotel?.name || 'FoodHub'}</b>{hotel && <span className={status.open ? 'open' : ''}>{status.open ? 'Open now' : status.reason}</span>}</a><nav aria-label="Your pages">{links}</nav></header>
       {menu.error && menu.data && <Notice>{menu.error}</Notice>}
-      {page}
+      <div className="view" key={view}>{page}</div>
       {count > 0 && view === 'menu' && <a className="cart-bar" href="#/cart"><span>{plural(count, 'item')}, {money(subtotal)}</span><b>View cart</b></a>}
-      <footer className="cust-foot"><p>{hotel?.name}{hotel?.address ? `, ${hotel.address}` : ''}{hotel?.phone && <>, <a href={`tel:${hotel.phone}`}>{hotel.phone}</a></>}</p>{hotel?.fssai && <p>FSSAI licence {hotel.fssai}</p>}<p><a href="#/hotel">Hotel sign in</a> <a href="#/admin">Super admin sign in</a></p></footer>
+      <footer className="cust-foot"><p>{hotel?.name}</p></footer>
+      <nav className="mob-nav" aria-label="Your pages">{links}</nav>
       {swap && <Dialog title="Start a new cart?" onClose={() => setSwap(null)}><p>Your cart has items from {cartHotel?.name}. One order can only come from one hotel.</p><button className="btn full" onClick={() => { setCart({ ...emptyCart, hotelId: swap.food.restaurantId, lines: { [swap.key]: swap.by } }); setSwap(null); }}>Empty cart and add {swap.food.name}</button></Dialog>}
       {toast.node}
     </div>
