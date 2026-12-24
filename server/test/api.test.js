@@ -11,6 +11,9 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = mkdtempSync(path.join(tmpdir(), 'foodhub-'));
 const port = 4567;
 const env = { ...process.env, PORT: String(port), DATA_DIR: dir, SUPERADMIN_MOBILE: '9000000001', SUPERADMIN_PIN: '482913', HOTEL_MOBILE: '9000000002', HOTEL_PIN: '592814' };
+// With TEST_DATABASE_URL these tests run on that (empty) database instead of files.
+const database = process.env.TEST_DATABASE_URL;
+if (database) env.DATABASE_URL = database; else delete env.DATABASE_URL;
 let server;
 async function start() {
   server = spawn(process.execPath, ['src/index.js'], { cwd: root, env, stdio: ['ignore', 'ignore', 'inherit'] });
@@ -200,7 +203,7 @@ test('super admin: hotels, logins, reset, block, coupons, any hotel', async () =
   assert.ok((await api('GET', '/admin/audit', t.admin)).body.length > 10);
 });
 
-test('restart keeps everything, survives a half-written line, and numbering continues', async () => {
+test('restart keeps everything, survives a half-written line, and numbering continues', { skip: database && 'files only' }, async () => {
   const before = (await api('GET', '/hotel/bills', t.hotel)).body;
   await stop();
   appendFileSync(path.join(dir, 'orders.jsonl'), '{"id":"broken');
@@ -218,7 +221,7 @@ test('restart keeps everything, survives a half-written line, and numbering cont
   assert.equal((await login('9000000001', '482913', 'superadmin')).status, 401, '.env PIN does not come back after a restart');
 });
 
-test('changing server/.env after the first start updates both logins', async () => {
+test('changing server/.env after the first start updates both logins', { skip: database && 'files only' }, async () => {
   assert.equal((await login('9000000002', '640275', 'hotel')).status, 200, 'own password survives a restart');
   await stop();
   Object.assign(env, { SUPERADMIN_MOBILE: '9811111101', SUPERADMIN_PIN: '123456', HOTEL_MOBILE: '9811111102', HOTEL_PIN: '123456' });

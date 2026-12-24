@@ -192,5 +192,5 @@ admin.get('/audit', route((_req, res) => res.json(db.audit.slice(-300).reverse()
 admin.get('/backup', route((req, res) => {
   audit(req.user, 'Backup downloaded', `${orders.length} bills`);
   save();
-  res.json({ madeAt: new Date().toISOString(), ...db, sessions: undefined, users: db.users.map(({ salt: _s, passwordHash: _p, envPin: _e, envMobile: _m, ...u }) => u), orders });
+  res.json({ madeAt: new Date().toISOString(), ...db, sessions: undefined, attempts: undefined, users: db.users.map(({ salt: _s, passwordHash: _p, envPin: _e, envMobile: _m, ...u }) => u), orders });
 }));

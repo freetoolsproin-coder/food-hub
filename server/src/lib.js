@@ -63,22 +63,22 @@ export function endSessionsFor(userId, exceptKey) {
 }
 
 // ---------- attempt limits ----------
-const attempts = new Map();
+// Saved with the other data, so the limit holds across restarts and across copies of the server.
 export function limiter(name, max, windowMs) {
+  const idOf = (key) => hashToken(`${name}:${key}`).slice(0, 24);
   return {
     // Counts this attempt first, then says whether it is allowed, so parallel guesses cannot slip through.
     allow(key) {
-      const id = `${name}:${key}`;
       const now = Date.now();
-      let entry = attempts.get(id);
-      if (!entry || entry.resetAt <= now) attempts.set(id, (entry = { count: 0, resetAt: now + windowMs }));
+      for (const [k, e] of Object.entries(db.attempts)) if (e.resetAt <= now) delete db.attempts[k];
+      const entry = (db.attempts[idOf(key)] ||= { count: 0, resetAt: now + windowMs });
       entry.count += 1;
+      save();
       return entry.count <= max;
     },
-    clear(key) { attempts.delete(`${name}:${key}`); },
+    clear(key) { delete db.attempts[idOf(key)]; save(); },
   };
 }
-setInterval(() => { for (const [k, e] of attempts) if (e.resetAt <= Date.now()) attempts.delete(k); }, 10 * 60 * 1000).unref();
 
 // ---------- access ----------
 export function requireAuth(...roles) {

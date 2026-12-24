@@ -37,13 +37,22 @@ Phones and tablets on the same Wi-Fi can open `http://<computer-ip>:5173`.
 `server/data/db.json` (logins, menu, cash, coupons) and `server/data/orders.jsonl` (bills and orders). A copy is made each day in `server/data/backups/` and kept for 14 days. Copy the `data` folder to a pen drive or cloud drive as well: the daily copies are on the same computer. Super admin > Activity > Download backup gives a readable copy without passwords.
 
 ## Before you put it on the internet
-- **Vercel does not keep the data.** There the API can only write to a temporary folder, so logins, bills and orders disappear when it restarts. Connect a database first, or run the API on a server with a disk. Until then use it on the hotel's computer.
+- **Connect a database.** Files on Vercel disappear, so there the app refuses to save anything until a Postgres database is connected (see below).
 - **SMS check (OTP):** sign-up does not prove that the person owns the mobile number. This needs an SMS provider.
 - **Online payment:** customers pay by cash or UPI on delivery or at the counter. Taking money in the app needs a payment provider such as Razorpay.
 - Use HTTPS.
+
+## Put it on Vercel
+1. Vercel > your project > **Storage** > create a **Neon** database (pick the region nearest to India, for example Singapore) and connect it to the project. This adds `DATABASE_URL`.
+2. **Settings > Environment Variables**: add `SUPERADMIN_MOBILE`, `SUPERADMIN_PIN`, `HOTEL_MOBILE` and `HOTEL_PIN` for Production. Simple PINs like 123456 are refused online.
+3. **Deployments > latest > Redeploy.** Settings only take effect after a redeploy.
+
+The online database starts with the sample menu and is separate from the hotel's computer. To make the computer use the same data, run `npm install`, put the same `DATABASE_URL` and the same login settings in `server/.env`, and restart.
+
+Neon's free plan has a monthly limit on running time. A hotel screen that is open all day keeps the database running, so check the usage in Neon and upgrade if it gets close.
 
 ## Phone app
 `cd mobile`, `npm install`, `npx expo start`. On a real phone set `EXPO_PUBLIC_API_URL=http://<computer-ip>:4000` first. It has the menu, cart, coupons, special requests and tracking. Ordering for later and dish extras are on the website only. `mobile/shared/pricing.js` is a copy of `shared/pricing.js`; copy it again if you change that file.
 
 ## Test
-`cd server` then `npm test`. It uses an empty temporary data folder, never your real data.
+`cd server` then `npm test`. It uses an empty temporary data folder, never your real data. `TEST_DATABASE_URL=<an empty database> node --test` also tests the database mode.

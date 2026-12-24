@@ -65,7 +65,7 @@ export default function LoginPage({ portal, onSignedIn, message }) {
           <button className="btn full" disabled={busy}>{busy ? 'Please wait…' : signup ? 'Create account' : 'Sign in'}</button>
         </form>
         {portal === 'customer' && <p className="login-alt">{signup ? 'Already have an account?' : 'New here?'} <button type="button" className="text" onClick={() => { setMode(signup ? 'login' : 'signup'); setErrors({}); setProblem(''); setV({ ...v, pin: '', confirm: '' }); }}>{signup ? 'Sign in' : 'Create an account'}</button></p>}
-        <p className="login-help">{portal === 'superadmin' ? 'Forgot the password? Put a new one in server/.env and restart the server.' : portal === 'hotel' ? 'Forgot the password? Ask the super admin to reset it.' : 'Forgot the password? Call the hotel and ask for a reset.'}</p>
+        <p className="login-help">{portal === 'superadmin' ? 'Forgot the password? Change SUPERADMIN_PIN in server/.env (or in Vercel’s Environment Variables) and restart.' : portal === 'hotel' ? 'Forgot the password? Ask the super admin to reset it.' : 'Forgot the password? Call the hotel and ask for a reset.'}</p>
         <nav className="login-switch" aria-label="Other sign-in pages">{Object.entries(portals).filter(([k]) => k !== portal).map(([k, p]) => <button type="button" className="text" key={k} onClick={() => go(p.path)}>{k === 'customer' ? 'Customer' : k === 'hotel' ? 'Hotel' : 'Super admin'} sign in</button>)}</nav>
       </section>
     </main>

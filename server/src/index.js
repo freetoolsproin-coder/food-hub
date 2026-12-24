@@ -10,7 +10,7 @@ try {
   if (error.code !== 'ENOENT') console.warn(`Could not read server/.env: ${error.message}`);
 }
 
-const { db, orders, save, saveOrder, findOrder, dataDir } = await import('./store.js');
+const { db, orders, save, saveOrder, findOrder, dataDir, storage, withStore } = await import('./store.js');
 const { audit, cleanText, createSession, endSessionsFor, fail, findHotel, findUserByMobile, forPinChange, hashPin, limiter, newId, pinMatches, publicUser, randomPin, requireAuth, route, ApiError } = await import('./lib.js');
 const { cancelOrder, findCouponFor, giveTokenNumber, moveStock, readItems, requireCoupon } = await import('./orders.js');
 const { hotel: hotelRoutes } = await import('./hotel.js');
@@ -29,19 +29,20 @@ app.use(express.json({ limit: '200kb' }));
 // Creates the super admin and the first hotel login. Changing a MOBILE or PIN in server/.env
 // and restarting updates that login, so it also resets a forgotten password. While .env stays
 // the same, a password chosen in the app is never touched.
+const setupProblem = {}; // why a login could not be made, shown on its sign-in page
 async function ensureLogin(role, prefix) {
   const label = role === 'superadmin' ? 'Super admin' : 'Hotel';
   const mobile = normalizeMobile(process.env[`${prefix}_MOBILE`]);
   const pin = process.env[`${prefix}_PIN`]?.trim();
   if (!mobile || !pin) {
-    if (role === 'superadmin' && !db.users.some((u) => u.role === role)) console.warn('No super admin yet. Set SUPERADMIN_MOBILE and SUPERADMIN_PIN in server/.env and restart.');
+    setupProblem[role] = `${prefix}_MOBILE and ${prefix}_PIN are not set`;
     return;
   }
   // This PIN only works until the first sign-in, so on the hotel's own computer an easy one is
   // allowed. On the internet it must be a strong one.
-  const online = Boolean(process.env.VERCEL) || process.env.NODE_ENV === 'production';
+  const online = storage !== 'file' || process.env.NODE_ENV === 'production';
   const problem = validateMobile(mobile) || (online ? validateNewPin(pin, mobile) : validatePin(pin));
-  if (problem) { console.warn(`${label} login NOT updated. Check ${prefix}_MOBILE and ${prefix}_PIN in server/.env: ${problem}.`); return; }
+  if (problem) { setupProblem[role] = `${prefix}_MOBILE or ${prefix}_PIN was not accepted: ${problem}`; console.warn(`${label} login NOT updated. Check ${prefix}_MOBILE and ${prefix}_PIN in server/.env: ${problem}.`); return; }
   const owner = findUserByMobile(mobile);
   if (owner && owner.role !== role) { console.warn(`${label} login NOT updated. ${prefix}_MOBILE already belongs to a ${owner.role} login. Use another number.`); return; }
   const user = db.users.find((u) => u.role === role && u.envPin) || owner;
@@ -65,10 +66,32 @@ async function ensureLogin(role, prefix) {
   save();
   console.log(`${label} login updated from server/.env`);
 }
-// Accounts from the old email sign-in have no mobile number, so their sessions end here.
-for (const u of db.users) if (!u.mobile) endSessionsFor(u.id);
-await ensureLogin('superadmin', 'SUPERADMIN');
-await ensureLogin('hotel', 'HOTEL');
+// Runs once, before the first request is answered. If the database cannot be reached it is
+// tried again on the next request.
+let started;
+const start = () => (started ??= withStore(true, async () => {
+  // Accounts from the old email sign-in have no mobile number, so their sessions end here.
+  for (const u of db.users) if (!u.mobile) endSessionsFor(u.id);
+  await ensureLogin('superadmin', 'SUPERADMIN');
+  await ensureLogin('hotel', 'HOTEL');
+}).catch((error) => { started = null; throw error; }));
+
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/health' || req.path.startsWith('/location/')) return next();
+  const write = req.method !== 'GET' || req.path === '/admin/backup';
+  const send = res.json.bind(res);
+  if (storage === 'none' && write) return res.status(503).json({ error: 'The online database is not connected yet, so nothing can be saved. In Vercel, open this project, choose Storage, connect a Neon database, then redeploy.' });
+  try {
+    await start();
+    if (storage !== 'database') return next();
+    // Hold the answer back until the change is safely in the database.
+    const answer = await withStore(write, () => new Promise((resolve) => { res.json = (body) => { resolve(body); return res; }; next(); }));
+    return send(answer);
+  } catch (error) {
+    console.error('Database problem:', error.message);
+    return (res.status(503), send({ error: 'Could not reach the database. Nothing was saved. Try again in a moment.' }));
+  }
+});
 
 // ---------- public ----------
 const publicHotel = (h) => {
@@ -111,6 +134,7 @@ app.post('/api/auth/login', route(async (req, res) => {
   const fields = validateLogin(body);
   if (Object.keys(fields).length) throw new ApiError(400, Object.values(fields)[0], { fields });
   const mobile = normalizeMobile(body.mobile);
+  if (setupProblem[body.portal] && !db.users.some((u) => u.role === body.portal)) fail(409, `This login is not set up yet. ${setupProblem[body.portal]}. ${process.env.VERCEL ? 'Fix it in Vercel > Settings > Environment Variables, then redeploy.' : 'Fix it in server/.env, then restart.'}`);
   if (!byDevice.allow(req.ip)) fail(429, 'Too many tries from this device. Wait 15 minutes and try again.');
   if (!byMobile.allow(mobile)) fail(429, 'Too many wrong tries for this number. Wait 15 minutes and try again.');
   const user = findUserByMobile(mobile);
@@ -279,5 +303,6 @@ app.use((error, _req, res, _next) => {
 export default app;
 if (!process.env.VERCEL) {
   const port = process.env.PORT || 4000;
-  app.listen(port, () => console.log(`FoodHub API running on http://localhost:${port} (data: ${dataDir})`));
+  app.listen(port, () => console.log(`FoodHub API running on http://localhost:${port} (data: ${storage === 'database' ? 'database' : dataDir})`));
+  start().catch((error) => console.error('Database problem:', error.message));
 }
