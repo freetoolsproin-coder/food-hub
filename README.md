@@ -1,14 +1,16 @@
 # FoodHub: hotel billing and online ordering
 
-One app with three separate logins. The mobile number is the user name and each number can have only one login. Email is optional and can also be used to sign in. The password is 8 to 12 characters with at least one letter and one number.
+One app with three separate logins. The mobile number is the user name and each number can have only one login. Email is optional: it can be used to sign in, and to reset a forgotten password. The password is 8 to 64 characters with at least one letter and one number.
 
 | Login | Page | What it does |
 |---|---|---|
-| Customer | `http://localhost:5173/` | Menu, cart, coupons, special requests, order tracking |
-| Hotel | `http://localhost:5173/#/hotel` | Billing, online orders, sales, cash drawer, stock, menu |
-| Super admin | `http://localhost:5173/#/admin` | Hotels, all logins, coupons, all sales, activity, backup |
+| Customer | `http://localhost:5173/user` (also `/`) | Menu, cart, wallet, coupons, order tracking, ratings |
+| Hotel | `http://localhost:5173/hotel` | Billing, online orders, dashboard, wallet, ratings, sales, cash drawer, stock, menu |
+| Super admin | `http://localhost:5173/admin` | All sales, wallet offers, ratings, hotels, logins, coupons, activity, backup |
 
-Parts: `web/` (React + Vite), `server/` (Express API), `shared/` (menu, prices, validation), `mobile/` (Expo customer app).
+Online it is the same: `https://<your site>/user`, `/hotel` and `/admin`. Old links with `#` still open the right page.
+
+Parts: `web/` (React + Vite), `server/` (Express API), `shared/` (menu, prices, validation), `mobile/` (Android customer app, React Native).
 
 ## Start (Windows)
 1. First time only: `npm install` in this folder.
@@ -31,17 +33,30 @@ Phones and tablets on the same Wi-Fi can open `http://<computer-ip>:5173`.
 - **Bills are never deleted.** A cancelled bill stays in the list with the reason; cash goes out of the drawer as a refund and stock is put back.
 - Bill numbers run in order for each hotel and financial year, for example `FH/2627/00001`.
 - **Passwords:** 5 wrong tries lock a number for 15 minutes. Easy ones like 123456 are refused. A login that still has an old 6-digit password can sign in once with it and is then asked for a new one.
-- **Forgot password:** the person asks on the sign-in page, and the super admin sees the request under Users or Hotel logins. **Reset password** there gives a 6-digit code that works for 24 hours. Call the person on their registered number and read it out; they type it with a new password. To send codes by email instead, set `RESEND_API_KEY` and `MAIL_FROM` (an account at resend.com). To reset the super admin password, change `SUPERADMIN_PASSWORD` in `server/.env` (or `SUPERADMIN_PIN`, if that is the name already there) and restart.
+- **Forgot password:** with email set up (below), the person gets a 6-digit code by email that works for 15 minutes. Without it, the super admin sees the request on the Overview page and under Users or Hotel logins: **Reset password** gives a code that works for 2 hours, with a **Send on WhatsApp** button that opens a chat with the registered number. Five wrong codes cancel the code. A changed password signs out every other device. To reset the super admin password without email, change `SUPERADMIN_PASSWORD` in `server/.env` (or `SUPERADMIN_PIN`, if that is the name already there) and restart.
 - The server checks every price, coupon and stock count again when a bill or order is saved.
 
+## Wallet
+- **Adding money.** With Razorpay connected, customers pay by card or UPI and the money shows at once. Without it, they pay the hotel's UPI ID (Hotel > Settings) and enter the 12-digit reference, or pay cash at the counter; staff press **Money received** on Hotel > Wallet after checking. Each UPI reference counts once.
+- **Offers to start with** (Super admin > Wallet > Change offers): first top-up ₹500 gets ₹600, once per customer; then ₹500 gets ₹525, ₹1,000 gets ₹1,075, ₹2,000 gets ₹2,200. Customers with 4 orders in 30 days (Silver) get 2% extra, with 10 orders (Gold) 5% extra. 5% cashback, up to ₹50, on orders paid from the wallet. At most ₹500 top-up bonus per customer each month.
+- **Last dates.** Money a customer adds, and refunds of it, never expire. Top-up bonus lasts 90 days and cashback 30 days. What expires first is spent first, and an expired bonus gets its own line in the history.
+- **Refunds.** Wallet money goes back to the wallet the way it was spent. Money paid online goes to the wallet at once or back to the card or UPI; a customer can still move an unspent wallet refund to the bank. Counter bills can be refunded in cash or to the customer's wallet.
+- **One owner only.** The wallet works only at hotels where the super admin ticks *Takes money from the shared wallet*. A wallet that can be spent at businesses of different owners needs approval from the Reserve Bank of India, so tick it only for your own branches. Ask your accountant how to record top-ups for GST and income.
+
 ## Where the data is
-`server/data/db.json` (logins, menu, cash, coupons) and `server/data/orders.jsonl` (bills and orders). A copy is made each day in `server/data/backups/` and kept for 14 days. Copy the `data` folder to a pen drive or cloud drive as well: the daily copies are on the same computer. Super admin > Activity > Download backup gives a readable copy without passwords.
+`server/data/db.json` (logins, menu, cash, coupons, wallet offers), `server/data/orders.jsonl` (bills, orders and ratings) and `server/data/ledger.jsonl` (every wallet credit and debit, top-up and online payment). A copy is made each day in `server/data/backups/` and kept for 14 days. Copy the `data` folder to a pen drive or cloud drive as well: the daily copies are on the same computer. Super admin > Activity > Download backup gives a readable copy without passwords.
 
 ## Before you put it on the internet
 - **Connect a database.** Files on Vercel disappear, so there the app refuses to save anything until a Postgres database is connected (see below).
 - **SMS check (OTP):** sign-up does not prove that the person owns the mobile number. This needs an SMS provider.
-- **Online payment:** customers pay by cash or UPI on delivery or at the counter. Taking money in the app needs a payment provider such as Razorpay.
 - Use HTTPS.
+
+## Optional settings
+Put these in `server/.env` on the computer, or in Vercel > Settings > Environment Variables, then restart or redeploy.
+
+**Reset codes by email, free with Gmail:** turn on 2-Step Verification for the Google account, make an *app password* (myaccount.google.com/apppasswords), then set `SMTP_HOST=smtp.gmail.com`, `SMTP_USER=<your gmail>` and `SMTP_PASS=<the app password>`. Set `SUPERADMIN_EMAIL` and `HOTEL_EMAIL` so those logins can reset by email too. Resend (`RESEND_API_KEY`, `MAIL_FROM`) also works.
+
+**Card and UPI payments:** make a Razorpay account and set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. In the Razorpay dashboard add a webhook to `https://<your site>/api/payments/webhook` for the event `payment.captured`, and put its secret in `RAZORPAY_WEBHOOK_SECRET`. Try it with the test keys first.
 
 ## Put it on Vercel
 1. Vercel > your project > **Storage** > create a **Neon** database (pick the region nearest to India, for example Singapore) and connect it to the project. This adds `DATABASE_URL`.
@@ -52,8 +67,12 @@ The online database starts with the sample menu and is separate from the hotel's
 
 Neon's free plan has a monthly limit on running time. A hotel screen that is open all day keeps the database running, so check the usage in Neon and upgrade if it gets close.
 
-## Phone app
-`cd mobile`, `npm install`, `npx expo start`. On a real phone set `EXPO_PUBLIC_API_URL=http://<computer-ip>:4000` first. It has the menu, cart, coupons, special requests and tracking. Ordering for later and dish extras are on the website only. `mobile/shared/pricing.js` is a copy of `shared/pricing.js`; copy it again if you change that file.
+## Android app (customers)
+`mobile/` is a React Native app (Expo SDK 58, for Android 7 and newer) with the menu, extras and spice level, cart, order for later, wallet, coupons, tracking, ratings, refunds and account.
+
+- **Try it on a phone:** run the API, then `cd mobile`, `npm install`, `npm start`. Install *Expo Go* on the phone, join the same Wi-Fi and scan the code. It uses the API on this computer.
+- **Make an APK to install or share:** double-click `build-android-app.bat`. It signs in to a free account at expo.dev, builds in their cloud and gives a download link. The installed app uses the live website; its address is `LIVE_URL` in `mobile/src/api.js`. Publish the website first.
+- **Google Play:** `cd mobile`, then `npm run build:store`. Raise `version` and `versionCode` in `mobile/app.json` for each update.
 
 ## Test
-`cd server` then `npm test`. It uses an empty temporary data folder, never your real data. `TEST_DATABASE_URL=<an empty database> node --test` also tests the database mode.
+`cd server` then `npm test`. It uses an empty temporary data folder, never your real data. `TEST_DATABASE_URL=<an empty database> node --test` also tests the database mode (`TEST_WALLET_DATABASE_URL` for the wallet tests).

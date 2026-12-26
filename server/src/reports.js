@@ -1,7 +1,7 @@
 // Sales figures for a hotel (or all hotels) between two Indian dates, both included.
 import { db, orders } from './store.js';
-import { isSale, isVoid } from './orders.js';
-import { addDays, istHour, round2 } from '../../shared/pricing.js';
+import { isSale, isVoid, paidOf } from './orders.js';
+import { addDays, istDate, istHour, round2 } from '../../shared/pricing.js';
 
 const inRange = (o, hotelId, from, to) => (!hotelId || o.hotelId === hotelId) && o.date >= from && o.date <= to;
 
@@ -50,8 +50,23 @@ export function salesReport(hotelId, from, to) {
     items: [...items.values()].sort((a, b) => b.qty - a.qty || b.amount - a.amount),
     unsold: db.foods.filter((f) => (!hotelId || f.restaurantId === hotelId) && f.available !== false && !items.has(f.id)).map(({ id, code, name, category, price }) => ({ id, code, name, category, price })),
     hours, days: [...days.values()],
-    payments: group((o) => (o.payments?.length ? o.payments.map((p) => [p.mode, p.amount]) : [['Not collected yet', o.total]])),
+    payments: group((o) => { const due = round2(o.total - paidOf(o)); return [...(o.payments || []).map((p) => [p.mode, p.amount]), ...(due > 0 ? [['Not collected yet', due]] : [])]; }),
     types: group((o) => [[`${o.type}${o.channel === 'online' ? ' (online)' : ''}`, o.total]]),
     staff: group((o) => [[o.billedBy || 'Online orders', o.total]]),
+  };
+}
+
+// Star ratings between two dates: the average, how many of each, the comments and the dishes.
+export function ratingsReport(hotelId, from, to) {
+  const rated = orders.filter((o) => o.rating && inRange({ ...o, date: istDate(o.rating.at) }, hotelId, from, to)).sort((a, b) => (a.rating.at < b.rating.at ? 1 : -1));
+  const average = (list) => (list.length ? Math.round((list.reduce((s, n) => s + n, 0) / list.length) * 10) / 10 : null);
+  const dishes = new Map();
+  for (const o of rated) for (const i of o.rating.items || []) { const d = dishes.get(i.id) || { id: i.id, name: i.name, stars: [] }; d.stars.push(i.stars); dishes.set(i.id, d); }
+  const finished = orders.filter((o) => inRange(o, hotelId, from, to) && ['Delivered', 'Picked up'].includes(o.status)).length;
+  return {
+    average: average(rated.map((o) => o.rating.stars)), count: rated.length, finished,
+    stars: [5, 4, 3, 2, 1].map((n) => ({ stars: n, count: rated.filter((o) => o.rating.stars === n).length })),
+    dishes: [...dishes.values()].map(({ stars, ...d }) => ({ ...d, average: average(stars), count: stars.length })).sort((a, b) => a.average - b.average || b.count - a.count),
+    reviews: rated.slice(0, 100).map((o) => ({ id: o.id, at: o.rating.at, token: o.token, customer: o.customer, mobile: o.mobile, hotelName: db.restaurants.find((h) => h.id === o.hotelId)?.name, total: o.total, stars: o.rating.stars, comment: o.rating.comment, items: o.rating.items || [] })),
   };
 }

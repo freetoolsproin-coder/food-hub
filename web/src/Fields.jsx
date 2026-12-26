@@ -1,7 +1,7 @@
 // The form fields used by sign in, sign up, forgot password and change password.
 import React, { useId, useState } from 'react';
 import { Check, CircleAlert, Eye, EyeOff, LoaderCircle } from 'lucide-react';
-import { PASSWORD_HINT, normalizeMobile, passwordChecks } from '../../shared/validation.js';
+import { PASSWORD_HINT, PASSWORD_MAX, normalizeMobile, passwordChecks } from '../../shared/validation.js';
 
 function Row({ id, label, optional, error, hint, children }) {
   return (
@@ -34,12 +34,12 @@ export function PasswordField({ name = 'password', label = 'Password', error, va
   const [caps, setCaps] = useState(false);
   const hint = caps ? 'Caps Lock is on' : '';
   const key = (e) => setCaps(Boolean(e.getModifierState?.('CapsLock')));
-  return <Row {...{ id, label, error, hint }}><div className="inbox">{Icon && <Icon size={19} />}<input {...aria(id, error, hint)} name={name} type={shown ? 'text' : 'password'} maxLength={12} autoComplete={autoComplete} autoCapitalize="none" spellCheck={false} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} onKeyUp={key} onKeyDown={key} onBlur={() => { setCaps(false); onBlur?.(); }} /><Toggle shown={shown} onClick={() => setShown(!shown)} what={label.toLowerCase()} /></div></Row>;
+  return <Row {...{ id, label, error, hint }}><div className="inbox">{Icon && <Icon size={19} />}<input {...aria(id, error, hint)} name={name} type={shown ? 'text' : 'password'} maxLength={PASSWORD_MAX} autoComplete={autoComplete} autoCapitalize="none" spellCheck={false} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} onKeyUp={key} onKeyDown={key} onBlur={() => { setCaps(false); onBlur?.(); }} /><Toggle shown={shown} onClick={() => setShown(!shown)} what={label.toLowerCase()} /></div></Row>;
 }
 
 export function PasswordRules({ password, repeat }) {
   const c = passwordChecks(password);
-  const rules = [['8 to 12 characters', c.length], ['A letter', c.letter], ['A number', c.number], ['Both match', Boolean(password) && password === repeat]];
+  const rules = [['8 or more characters', c.length], ['A letter', c.letter], ['A number', c.number], ['Both match', Boolean(password) && password === repeat]];
   return <ul className="rules" aria-label="Password rules">{rules.map(([text, ok]) => <li key={text} className={ok ? 'ok' : ''}><i>{ok && <Check size={12} strokeWidth={3.5} />}</i>{text}<span className="sr-only">{ok ? ', done' : ', not yet'}</span></li>)}</ul>;
 }
 export const Submit = ({ busy, children }) => <button className="btn big full" disabled={busy} aria-busy={busy}>{busy && <LoaderCircle size={20} className="spin" />}{busy ? 'Please wait' : children}</button>;

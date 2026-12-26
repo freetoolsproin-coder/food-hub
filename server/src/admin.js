@@ -1,10 +1,11 @@
 // Super admin: hotels, hotel logins, customer logins, coupons, all-hotel sales, activity, backup.
 import { Router } from 'express';
-import { db, orders, prepareFoods, hotelDefaults, save } from './store.js';
+import { db, ledger, orders, prepareFoods, hotelDefaults, save } from './store.js';
 import { ApiError, audit, cleanText, endSessionsFor, fail, findHotel, findUserByEmail, findUserByMobile, hashPassword, newId, randomCode, randomPassword, requireAuth, route } from './lib.js';
 import { isSale, openShift } from './orders.js';
 import { dateRange, readHotel, shiftView } from './hotel.js';
-import { salesReport } from './reports.js';
+import { ratingsReport, salesReport } from './reports.js';
+import { balanceOf, credit, expireOld, rules, spend, topupsOf, walletReport, walletView } from './wallet.js';
 import { addDays, istDate, round2 } from '../../shared/pricing.js';
 import { normalizeEmail, normalizeMobile, validateEmail, validateMobile, validateName } from '../../shared/validation.js';
 
@@ -12,25 +13,28 @@ export const admin = Router();
 admin.use(requireAuth('superadmin'));
 
 // ---------- overview ----------
-admin.get('/overview', route((_req, res) => {
+admin.get('/overview', route((req, res) => {
+  const { from, to } = dateRange(req.query);
+  const chosen = salesReport(null, from, to);
   const day = istDate(new Date());
   const weekAgo = addDays(day, -6);
   const all = salesReport(null, weekAgo, day);
   res.json({
     today: salesReport(null, day, day).totals,
-    week: all.totals, days: all.days, topItems: all.items.slice(0, 8).map(({ hours: _h, ...i }) => i),
+    week: all.totals, range: { from, to, totals: chosen.totals, previous: chosen.previous, days: chosen.days, hours: chosen.hours }, ratings: ratingsReport(null, from, to), wallet: walletReport(null, from, to), topItems: chosen.items.slice(0, 8).map(({ hours: _h, ...i }) => i),
     customers: db.users.filter((u) => u.role === 'customer').length,
     resetRequests: { hotel: db.users.filter((u) => u.role === 'hotel' && u.resetRequestedAt).length, customer: db.users.filter((u) => u.role === 'customer' && u.resetRequestedAt).length },
     newCustomers: db.users.filter((u) => u.role === 'customer' && istDate(u.createdAt) >= weekAgo).length,
     hotels: db.restaurants.map((h) => {
       const shift = openShift(h.id);
       const last = db.shifts.filter((s) => s.hotelId === h.id && s.closedAt).at(-1);
-      const mine = salesReport(h.id, day, day);
+      const mine = salesReport(h.id, from, to);
       return {
         id: h.id, name: h.name, active: h.active, acceptingOnline: h.acceptingOnline, sales: mine.totals.sales, bills: mine.totals.bills, cancelled: mine.totals.cancelled,
         waiting: orders.filter((o) => o.hotelId === h.id && o.status === 'Placed').length,
         drawer: shift ? { openedAt: shift.openedAt, openedBy: shift.openedBy, expected: shiftView(shift).expected } : null,
         lastClose: last ? { closedAt: last.closedAt, variance: last.variance, note: last.note } : null,
+        rating: h.rating, ratingCount: h.ratingCount || 0, topups: topupsOf((t) => t.hotelId === h.id && t.status === 'pending').length,
         soldOut: db.foods.filter((f) => f.restaurantId === h.id && f.stock === 0).length,
       };
     }),
@@ -48,13 +52,13 @@ admin.get('/hotels', route((_req, res) => res.json(db.restaurants.map((h) => ({ 
 const uniquePrefix = (prefix, id) => { if (db.restaurants.some((r) => r.id !== id && r.billPrefix === prefix)) fail(400, `Another hotel already uses the bill prefix ${prefix}`); };
 admin.post('/hotels', route((req, res) => {
   const body = req.body || {};
-  const base = { id: newId('h'), name: '', cuisine: '', rating: null, time: '20–30 min', offer: '', image: '', ...hotelDefaults, billPrefix: '' };
+  const base = { id: newId('h'), name: '', cuisine: '', rating: null, ratingCount: 0, time: '20–30 min', offer: '', image: '', ...hotelDefaults, acceptsWallet: false, billPrefix: '' };
   const next = readHotel({ ...body, name: body.name, billPrefix: body.billPrefix }, base, req.user);
   uniquePrefix(next.billPrefix, next.id);
   const source = body.copyMenuFrom ? findHotel(body.copyMenuFrom) || fail(400, 'Choose a hotel to copy the menu from') : null;
   db.restaurants.push(next);
   if (source) {
-    for (const food of db.foods.filter((f) => f.restaurantId === source.id)) db.foods.push({ ...structuredClone(food), id: newId('f'), restaurantId: next.id, stock: null });
+    for (const food of db.foods.filter((f) => f.restaurantId === source.id)) db.foods.push({ ...structuredClone(food), id: newId('f'), restaurantId: next.id, stock: null, rating: null, ratingCount: 0 });
     prepareFoods(db.foods, next.id);
   }
   audit(req.user, 'Hotel added', next.name, next.id);
@@ -76,7 +80,7 @@ admin.patch('/hotels/:id', route((req, res) => {
 // ---------- logins (hotel and customer) ----------
 const view = (u, stats) => ({
   id: u.id, name: u.name, mobile: u.mobile, email: u.email || '', role: u.role, hotelId: u.hotelId, hotelName: findHotel(u.hotelId)?.name, blocked: Boolean(u.blocked), mustChangePassword: Boolean(u.mustChangePin),
-  createdAt: u.createdAt, lastLoginAt: u.lastLoginAt || null, resetRequestedAt: u.resetRequestedAt || null, ...(stats || {}),
+  createdAt: u.createdAt, lastLoginAt: u.lastLoginAt || null, resetRequestedAt: u.resetRequestedAt || null, ...(stats || {}), ...(u.role === 'customer' ? { wallet: balanceOf(u.id).total } : {}),
 });
 admin.get('/users', route((req, res) => {
   const role = req.query.role === 'hotel' ? 'hotel' : 'customer';
@@ -150,13 +154,62 @@ admin.post('/users/:id/reset-code', route(async (req, res) => {
   const user = target(req);
   if (user.blocked) fail(409, 'Unblock this login first');
   const code = randomCode();
-  user.reset = { ...(await hashPassword(code)), expiresAt: Date.now() + 24 * 60 * 60 * 1000, tries: 0 };
+  user.reset = { ...(await hashPassword(code)), expiresAt: Date.now() + 2 * 60 * 60 * 1000, tries: 0 }; // 2 hours
   delete user.resetRequestedAt;
   audit(req.user, 'Reset code given', `${user.name} (${user.mobile})`, user.hotelId);
   save();
   res.json({ user: view(user), code });
 }));
 admin.get('/users/:id/orders', route((req, res) => res.json(orders.filter((o) => o.userId === target(req).id).slice(-100).reverse())));
+
+// ---------- ratings and wallet ----------
+const hotelOf = (req) => { const id = req.query.hotelId || null; if (id && !findHotel(id)) fail(404, 'Hotel not found'); return id; };
+admin.get('/ratings', route((req, res) => { const { from, to } = dateRange(req.query); res.json(ratingsReport(hotelOf(req), from, to)); }));
+admin.get('/wallet', route((req, res) => { const { from, to } = dateRange(req.query); res.json(walletReport(hotelOf(req), from, to, cleanText(req.query.q, 40))); }));
+admin.get('/users/:id/wallet', route((req, res) => { const user = target(req); if (user.role !== 'customer') fail(400, 'Only customers have a wallet'); res.json(walletView(user.id)); }));
+// Goodwill credit, or taking back a mistake. Both need a reason and stay in the history.
+admin.post('/users/:id/wallet', route((req, res) => {
+  const user = target(req);
+  if (user.role !== 'customer') fail(400, 'Only customers have a wallet');
+  const amount = Number(req.body?.amount);
+  const note = cleanText(req.body?.note, 120);
+  const days = Number(req.body?.days || 0);
+  if (!Number.isFinite(amount) || !amount || Math.abs(amount) > rules().maxTopup || round2(amount) !== amount) fail(400, `Enter an amount up to ₹${rules().maxTopup}`);
+  if (note.length < 3) fail(400, 'Write a short reason. The customer sees it.');
+  if (!Number.isInteger(days) || days < 0 || days > 365) fail(400, 'Choose up to 365 days');
+  expireOld(user.id);
+  if (amount > 0) credit(user.id, { type: 'credit', kind: days ? 'bonus' : 'cash', amount, expiresAt: days ? new Date(Date.now() + days * 86400000).toISOString() : null, note, by: req.user.name });
+  else spend(user.id, -amount, { type: 'debit', note, by: req.user.name });
+  audit(req.user, amount > 0 ? 'Wallet credit given' : 'Wallet amount taken back', `${user.name} (${user.mobile}) ₹${Math.abs(amount)}: ${note}`);
+  save();
+  res.json(walletView(user.id));
+}));
+admin.get('/wallet/rules', route((_req, res) => res.json(rules())));
+admin.put('/wallet/rules', route((req, res) => {
+  const body = req.body || {}; const next = { ...rules() }; const errors = [];
+  const num = (key, label, min, max) => { const n = Number(body[key] ?? next[key]); if (body[key] === '' || !Number.isInteger(n) || n < min || n > max) errors.push(`${label} must be a whole number from ${min} to ${max}`); else next[key] = n; };
+  num('minTopup', 'Smallest top-up', 1, 5000); num('maxTopup', 'Largest top-up', 100, 10000); num('maxBalance', 'Most a wallet can hold', 500, 10000);
+  num('firstAmount', 'First top-up amount', 1, 10000); num('firstBonus', 'First top-up bonus', 0, 1000);
+  num('silverOrders', 'Orders for Silver', 1, 100); num('silverExtra', 'Silver extra', 0, 20); num('goldOrders', 'Orders for Gold', 1, 200); num('goldExtra', 'Gold extra', 0, 20);
+  num('bonusDays', 'Bonus days', 7, 365); num('bonusMonthCap', 'Monthly bonus limit', 0, 5000);
+  num('cashbackPercent', 'Cashback', 0, 30); num('cashbackMax', 'Largest cashback', 0, 1000); num('cashbackMinOrder', 'Smallest order for cashback', 0, 10000); num('cashbackDays', 'Cashback days', 7, 365);
+  if (body.enabled !== undefined) next.enabled = body.enabled === true;
+  if (body.tiers !== undefined) {
+    const tiers = (Array.isArray(body.tiers) ? body.tiers : []).slice(0, 6).map((t) => ({ amount: Number(t?.amount), bonus: Number(t?.bonus) }));
+    // A bonus above half the amount is almost always a typing mistake.
+    if (tiers.some((t) => !Number.isInteger(t.amount) || !Number.isInteger(t.bonus) || t.amount < 1 || t.bonus < 0 || t.bonus > t.amount / 2)) errors.push('Each offer needs an amount, and a bonus of at most half of it');
+    if (new Set(tiers.map((t) => t.amount)).size !== tiers.length) errors.push('Use each top-up amount once');
+    next.tiers = tiers.sort((a, b) => a.amount - b.amount);
+  }
+  if (next.firstBonus > next.firstAmount / 2) errors.push('The first top-up bonus can be at most half the amount');
+  if (next.goldOrders <= next.silverOrders) errors.push('Gold needs more orders than Silver');
+  if (next.minTopup > next.maxTopup || next.maxTopup > next.maxBalance) errors.push('Limits must go up: smallest top-up, largest top-up, most a wallet can hold');
+  if (errors.length) throw new ApiError(400, errors.join('. '));
+  db.walletRules = next;
+  audit(req.user, 'Wallet offers changed', next.tiers.map((t) => `₹${t.amount} gives ₹${t.amount + t.bonus}`).join(', '));
+  save();
+  res.json(next);
+}));
 
 // ---------- coupons ----------
 function readCoupon(body, existing) {
@@ -201,5 +254,5 @@ admin.get('/audit', route((_req, res) => res.json(db.audit.slice(-300).reverse()
 admin.get('/backup', route((req, res) => {
   audit(req.user, 'Backup downloaded', `${orders.length} bills`);
   save();
-  res.json({ madeAt: new Date().toISOString(), ...db, sessions: undefined, attempts: undefined, users: db.users.map(({ salt: _s, passwordHash: _p, envPin: _e, envMobile: _m, reset: _r, ...u }) => u), orders });
+  res.json({ madeAt: new Date().toISOString(), ...db, sessions: undefined, attempts: undefined, users: db.users.map(({ salt: _s, passwordHash: _p, envPin: _e, envMobile: _m, reset: _r, ...u }) => u), orders, ledger });
 }));

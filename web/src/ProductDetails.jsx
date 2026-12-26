@@ -88,7 +88,7 @@ export default function ProductDetails({ dishId, foods, restaurants, cart, loadi
           </div>
           <h1>{food.name}</h1>
           <div className="dish-meta">
-            {food.rating ? <span className="rating"><Star size={13} fill="currentColor" /> {food.rating}</span> : <span className="rating">New</span>}
+            {food.rating ? <span className="rating"><Star size={13} fill="currentColor" /> {food.rating} ({food.ratingCount || 1})</span> : <span className="rating">New</span>}
             {restaurant && <span><Store size={14} /> {restaurant.name}</span>}
             {restaurant?.time && <span><Clock size={14} /> {restaurant.time}</span>}
           </div>

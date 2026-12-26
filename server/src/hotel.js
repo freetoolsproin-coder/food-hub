@@ -2,10 +2,12 @@
 // The super admin uses the same routes for any hotel by sending X-Hotel-Id.
 import { Router } from 'express';
 import { randomBytes } from 'node:crypto';
-import { db, orders, save, saveOrder, findOrder } from './store.js';
-import { ApiError, audit, cleanText, fail, newId, requireHotel, route } from './lib.js';
+import { db, findRecord, orders, save, saveOrder, saveRecord, findOrder } from './store.js';
+import { ApiError, audit, cleanText, fail, findUserByMobile, newId, requireHotel, route } from './lib.js';
 import { cancelOrder, giveBillNumber, giveTokenNumber, moveOrder, moveStock, needShift, openShift, readItems, readPayments } from './orders.js';
-import { salesReport } from './reports.js';
+import { ratingsReport, salesReport } from './reports.js';
+import { balanceOf, checkTopup, decideTopup, sendToSource, standingOf, topupsOf, walletReport } from './wallet.js';
+import { validateUpi, validateUtr } from '../../shared/wallet.js';
 import { DONE_STATUSES, addDays, computeBill, istDate, round2 } from '../../shared/pricing.js';
 import { normalizeMobile, validateMobile } from '../../shared/validation.js';
 
@@ -34,6 +36,7 @@ hotel.get('/info', route((req, res) => {
   res.json({
     hotel: req.hotel, drawerOpen: Boolean(shift),
     newOrders: orders.filter((o) => o.hotelId === req.hotel.id && o.status === 'Placed').length,
+    topups: topupsOf((t) => t.hotelId === req.hotel.id && t.status === 'pending').length,
   });
 }));
 
@@ -86,12 +89,13 @@ const own = (req) => {
   return order;
 };
 
-hotel.post('/bills/:id/cancel', route((req, res) => {
+hotel.post('/bills/:id/cancel', route(async (req, res) => {
   const order = own(req);
   if (order.channel !== 'counter') fail(400, 'Cancel online orders from the Orders page');
   const reason = reasonOf(req.body?.reason);
-  cancelOrder(order, req.user, reason);
-  audit(req.user, 'Bill cancelled', `${order.billNo} ₹${order.total}: ${reason}`, req.hotel.id);
+  const toWallet = req.body?.refundTo === 'wallet';
+  await cancelOrder(order, req.user, reason, toWallet ? 'wallet' : 'source');
+  audit(req.user, 'Bill cancelled', `${order.billNo} ₹${order.total}${toWallet ? ', refunded to wallet' : ''}: ${reason}`, req.hotel.id);
   save();
   res.json(order);
 }));
@@ -104,13 +108,13 @@ hotel.get('/orders', route((req, res) => {
     done: mine.filter((o) => DONE_STATUSES.includes(o.status) && o.timeline.at(-1)?.at >= new Date(Date.now() - 24 * 3600000).toISOString()).reverse().slice(0, 100),
   });
 }));
-hotel.post('/orders/:id/status', route((req, res) => {
+hotel.post('/orders/:id/status', route(async (req, res) => {
   const order = own(req);
   if (order.channel !== 'online') fail(400, 'This is a counter bill');
   if (req.body?.status === 'Cancelled') {
     if (DONE_STATUSES.includes(order.status)) fail(409, `This order is already ${order.status.toLowerCase()}`);
     const reason = reasonOf(req.body.reason);
-    cancelOrder(order, req.user, reason);
+    await cancelOrder(order, req.user, reason, req.body.refundTo === 'source' ? 'source' : 'wallet');
     audit(req.user, 'Online order cancelled', `#${order.token} ${order.customer} ₹${order.total}: ${reason}`, req.hotel.id);
   } else moveOrder(order, req.body?.status, req.body);
   save();
@@ -119,6 +123,60 @@ hotel.post('/orders/:id/status', route((req, res) => {
 
 // ---------- sales ----------
 hotel.get('/report', route((req, res) => { const { from, to } = dateRange(req.query); res.json(salesReport(req.hotel.id, from, to)); }));
+
+hotel.get('/ratings', route((req, res) => { const { from, to } = dateRange(req.query); res.json({ ...ratingsReport(req.hotel.id, from, to), overall: { rating: req.hotel.rating, count: req.hotel.ratingCount || 0 } }); }));
+
+// ---------- wallet ----------
+hotel.get('/wallet', route((req, res) => { const { from, to } = dateRange(req.query); res.json(walletReport(req.hotel.id, from, to, cleanText(req.query.q, 40))); }));
+const holderOf = (mobile) => {
+  const user = findUserByMobile(normalizeMobile(mobile));
+  return user?.role === 'customer' && !user.blocked ? user : fail(404, 'No customer account has this mobile number. Ask them to sign up first.');
+};
+const needWallet = (req) => { if (!req.hotel.acceptsWallet) fail(409, 'The wallet is switched off for this hotel. The super admin can turn it on.'); };
+hotel.get('/wallet/customer', route((req, res) => {
+  needWallet(req);
+  const user = holderOf(req.query.mobile);
+  const who = standingOf(user.id);
+  res.json({ name: user.name, mobile: user.mobile, balance: balanceOf(user.id).total, who });
+}));
+// The customer hands over cash or shows a UPI payment at the counter.
+hotel.post('/wallet/topup', route((req, res) => {
+  needWallet(req);
+  const { mobile, method, requestId } = req.body || {};
+  const user = holderOf(mobile);
+  if (typeof requestId !== 'string' || !/^[\w-]{8,64}$/.test(requestId)) fail(400, 'Missing request id');
+  const done = topupsOf((t) => t.requestId === requestId && t.hotelId === req.hotel.id)[0];
+  if (done) return res.json({ ...done, balance: balanceOf(user.id).total });
+  if (!['Cash', 'UPI'].includes(method)) fail(400, 'Choose cash or UPI');
+  const amount = checkTopup(user.id, req.body.amount);
+  const utr = String(req.body.utr ?? '').trim();
+  if (utr && validateUtr(utr)) fail(400, validateUtr(utr));
+  if (utr && topupsOf((t) => t.utr === utr && t.status !== 'rejected').length) fail(409, 'This UPI reference has already been used');
+  const shift = method === 'Cash' ? needShift(req.hotel.id) : null;
+  const topup = { id: newId('t'), rec: 'topup', requestId, userId: user.id, hotelId: req.hotel.id, amount, method, ...(utr ? { utr } : {}), status: 'pending', createdAt: new Date().toISOString() };
+  saveRecord(topup);
+  decideTopup(topup, true, req.user, { shift });
+  save();
+  return res.status(201).json({ ...topup, balance: balanceOf(user.id).total });
+}));
+hotel.post('/wallet/topups/:id', route((req, res) => {
+  const topup = findRecord(req.params.id);
+  if (topup?.rec !== 'topup' || topup.hotelId !== req.hotel.id) fail(404, 'Request not found');
+  const ok = req.body?.received === true;
+  if (ok && topup.status === 'pending') checkTopup(topup.userId, topup.amount);
+  decideTopup(topup, ok, req.user, { reason: ok ? '' : reasonOf(req.body?.reason), shift: ok && topup.method === 'Cash' && topup.status === 'pending' ? needShift(req.hotel.id) : null });
+  save();
+  res.json(topup);
+}));
+// Sends a waiting refund to the bank again.
+hotel.post('/orders/:id/refund', route(async (req, res) => {
+  const order = own(req);
+  if (order.refund?.status !== 'pending') fail(409, 'No refund is waiting for this order');
+  await sendToSource(order);
+  saveOrder(order); save();
+  if (order.refund.status === 'pending') fail(502, 'The payment service still did not accept the refund. Try again later, or refund it from the Razorpay dashboard.');
+  res.json(order);
+}));
 
 // ---------- cash drawer ----------
 const NOTES = [500, 200, 100, 50, 20, 10, 5, 2, 1];
@@ -307,6 +365,8 @@ export function readHotel(input, existing, user) {
   if (next.openTime >= next.closeTime) errors.push('Closing time must be after opening time');
   if (has('billPrefix')) { next.billPrefix = cleanText(input.billPrefix, 5).toUpperCase(); if (!/^[A-Z0-9]{1,5}$/.test(next.billPrefix)) errors.push('Bill prefix must be 1 to 5 letters or numbers'); }
   if (has('image')) { next.image = cleanText(input.image, 1000); if (next.image && !/^https?:\/\/\S+$/i.test(next.image)) errors.push('Photo must be a link starting with https://'); }
+  if (has('upiId')) { next.upiId = cleanText(input.upiId, 100); if (validateUpi(next.upiId)) errors.push(validateUpi(next.upiId)); }
+  if (has('acceptsWallet') && user.role === 'superadmin') next.acceptsWallet = input.acceptsWallet === true;
   if (has('acceptingOnline')) next.acceptingOnline = input.acceptingOnline === true;
   if (has('pricesIncludeGst')) next.pricesIncludeGst = input.pricesIncludeGst === true;
   if (has('active') && user.role === 'superadmin') next.active = input.active === true;

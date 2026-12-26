@@ -14,7 +14,7 @@
 .food-photo img,.food-title h3{cursor:pointer}
 .food-title h3:hover{color:var(--maroon)}
 .dish-page{max-width:1100px}
-.dish-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13.5px;color:#8a7f78;margin-bottom:22px}
+.dish-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13.5px;color:#665b54;margin-bottom:22px}
 .dish-crumbs button{border:0;background:none;padding:0;color:var(--maroon);font-weight:700;font-size:13.5px;cursor:pointer}
 .dish-crumbs b{color:#3d3029;font-weight:700}
 .dish-hero{display:grid;grid-template-columns:1.05fr 1fr;gap:38px;align-items:start}
@@ -33,7 +33,7 @@
 .dish-meta span{display:inline-flex;align-items:center;gap:5px}
 .dish-desc{font-size:15px;line-height:1.7;color:#5d514a;margin:18px 0 22px}
 .dish-buy{display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;border:1px solid #f0e3d8;background:#f7f8f6;border-radius:14px;padding:18px 20px}
-.dish-buy small{display:block;color:#8a7f78;font-size:13.5px}
+.dish-buy small{display:block;color:#665b54;font-size:13.5px}
 .dish-price{display:block;font-size:30px;color:#2b211b;margin:2px 0}
 .dish-buy .primary{margin-top:0}
 .dish-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
@@ -42,13 +42,13 @@
 .dish-restaurant{display:flex;align-items:center;gap:14px;margin-top:18px;border:1px solid #eee9e3;border-radius:14px;padding:12px;background:white}
 .dish-restaurant img{width:64px;height:64px;border-radius:10px;object-fit:cover}
 .dish-restaurant div{flex:1;display:flex;flex-direction:column;gap:3px}
-.dish-restaurant small{color:#7c706a;font-size:13.5px;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.dish-restaurant small{color:#665b54;font-size:13.5px;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .dish-restaurant em{color:#18713e;font-style:normal;font-weight:700}
 .dish-facts{margin-top:34px}
 .dish-facts h2,.dish-more h2{font-size:19px;margin:0 0 16px;color:#2b211b}
 .dish-facts dl{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:0}
 .dish-facts dl div{background:#f7f8f6;border-radius:10px;padding:12px 14px}
-.dish-facts dt{font-size:13.5px;color:#8a7f78;margin-bottom:4px}
+.dish-facts dt{font-size:13.5px;color:#665b54;margin-bottom:4px}
 .dish-facts dd{margin:0;font-weight:700;color:#3d3029;font-size:14px}
 .dish-more{margin-top:38px}
 .dish-mini-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
@@ -69,7 +69,7 @@
 .dish-custom{border:1px solid #eee9e3;border-radius:14px;padding:16px 18px;margin-bottom:16px;background:white}
 .dish-custom fieldset{border:0;margin:0 0 14px;padding:0}
 .dish-custom legend{display:flex;align-items:center;gap:6px;font-size:13.5px;font-weight:800;color:#5d514a;margin-bottom:8px;padding:0}
-.dish-custom legend small,.dish-note small{font-weight:600;color:#a0948c;font-size:13.5px}
+.dish-custom legend small,.dish-note small{font-weight:600;color:#665b54;font-size:13.5px}
 .dish-option{display:flex;align-items:center;gap:10px;padding:9px 10px;border:1px solid #f0e8e1;border-radius:9px;margin-bottom:6px;cursor:pointer;font-size:13px;transition:.15s}
 .dish-option:hover{border-color:#f6c7a3}
 .dish-option.on{border-color:var(--maroon);background:#fff7f0}
@@ -84,14 +84,14 @@
 .dish-spice button.on{background:var(--maroon);border-color:var(--maroon);color:white}
 .dish-note{display:block;font-size:13.5px;font-weight:800;color:#5d514a;position:relative}
 .dish-note textarea{display:block;width:100%;box-sizing:border-box;margin-top:7px;min-height:62px;border:1px solid #eadfd6;border-radius:9px;padding:9px 11px;font:inherit;font-weight:500;font-size:13px;resize:vertical}
-.dish-note .count{position:absolute;right:9px;bottom:7px;font-size:13.5px;color:#a0948c;font-weight:600}
+.dish-note .count{position:absolute;right:9px;bottom:7px;font-size:13.5px;color:#665b54;font-weight:600}
 .qty.big button:disabled{opacity:.35;cursor:default}
 .dish-incart{flex-basis:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px dashed #f0d9c6;padding-top:12px;font-size:13.5px;color:#18713e;font-weight:700}
 .dish-incart span{display:flex;align-items:center;gap:6px}
 .dish-incart .link-btn{display:inline-flex;align-items:center;gap:5px;border:0;background:none;color:var(--maroon);font-weight:800;font-size:13.5px;cursor:pointer}
 .dish-facts dl{grid-template-columns:repeat(5,1fr)}
-.cart-options{display:block;color:#8a7f78;font-size:13.5px;line-height:1.5;margin-top:2px}
-.cart-options i{font-style:normal;color:#b0583a}
+.cart-options{display:block;color:#665b54;font-size:13.5px;line-height:1.5;margin-top:2px}
+.cart-options i{font-style:normal;color:#9a4527}
 .bill .discount b,.bill .discount span{color:#18713e}
 .bill .saved{display:block;text-align:center;background:#f1fff7;color:#18713e;font-weight:700;font-size:13.5px;border-radius:8px;padding:8px;margin-top:10px}
 .coupon-box{border:1px dashed #f1c9a8;background:#f7f8f6;border-radius:12px;padding:14px;margin:4px 0 16px}
@@ -106,12 +106,12 @@
 .coupon-error{color:#b33b27;font-size:13.5px;font-weight:600;margin:7px 0 0}
 .coupon-list{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:7px}
 .coupon-list li{display:flex;align-items:center;gap:10px;background:white;border:1px solid #f0e8e1;border-radius:9px;padding:8px 10px}
-.coupon-list li div{flex:1;font-size:13.5px;color:#7c706a;line-height:1.4}
+.coupon-list li div{flex:1;font-size:13.5px;color:#665b54;line-height:1.4}
 .coupon-list code{display:inline-block;font-family:inherit;font-weight:800;font-size:13.5px;color:#2b211b;border:1px dashed var(--maroon);border-radius:5px;padding:1px 6px;margin-bottom:2px}
 .coupon-list button{padding:6px 11px}
 @media(max-width:900px){.dish-facts dl{grid-template-columns:repeat(2,1fr)}}
 .addon-editor{display:flex;flex-direction:column;gap:7px}
 .addon-title{font-size:13.5px;font-weight:700;color:#5d514a}
 .addon-row{display:grid;grid-template-columns:1fr 16px 110px 32px;gap:8px;align-items:center}
-.addon-row .rupee{color:#8a7f78;font-size:13px;text-align:right}
+.addon-row .rupee{color:#665b54;font-size:13px;text-align:right}
 .addon-editor>.link-btn{align-self:flex-start;display:inline-flex;align-items:center;gap:5px}

@@ -1,14 +1,14 @@
-import React, { useState } from 'react';
-import { ArrowLeft, Check, KeyRound, Lock, Mail, ShieldCheck, Store, User, UserRound } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, KeyRound, Lock, Mail, MessageCircle, ShieldCheck, Store, User, UserRound } from 'lucide-react';
 import Kolam from './Kolam.jsx';
 import SafeImage from './SafeImage.jsx';
 import { apiRequest } from './auth.js';
 import { MobileField, PasswordField, PasswordRules, Submit, TextField, useForm } from './Fields.jsx';
-import { Notice, go } from './ui.jsx';
-import { validateCode, validateLogin, validateNewPassword, validateRepeat, validateSignup } from '../../shared/validation.js';
+import { Notice, go, link } from './ui.jsx';
+import { readLoginName, validateCode, validateNewPassword, validateRepeat, validateSignup } from '../../shared/validation.js';
 
 const portals = {
-  customer: { title: 'User sign in', who: 'User', Icon: UserRound, path: 'login', lead: 'Your tiffin, just how you like it', text: 'Order online, ask for less salt or extra dal, and follow it from our kitchen to your door.' },
+  customer: { title: 'Sign in', who: 'Customer', Icon: UserRound, path: 'login', lead: 'Your tiffin, just how you like it', text: 'Order online, ask for less salt or extra dal, and follow it from our kitchen to your door.' },
   hotel: { title: 'Hotel sign in', who: 'Hotel staff', Icon: Store, path: 'hotel', lead: 'Counter, kitchen and cash in one place', text: 'Bill in seconds, hear online orders as they arrive, and close the day with the cash matched.' },
   superadmin: { title: 'Super admin sign in', who: 'Super admin', Icon: ShieldCheck, path: 'admin', lead: 'Every branch and every bill in view', text: 'Watch today’s sales, manage logins and coupons, and see who changed what.' },
 };
@@ -27,7 +27,7 @@ function AuthShell({ portal, brand, children }) {
     <main className={`auth auth-${portal}`}>
       <section className="auth-brand">
         <Kolam />
-        <b className="auth-name">{brand || 'FoodHub'}</b>
+        <b className="auth-name">{brand || 'Shree Maha Lakshmi Tiffin Center'}</b>
         <Scene portal={portal} />
         <div className="auth-lead"><h2>{p.lead}</h2><p>{p.text}</p></div>
       </section>
@@ -35,7 +35,7 @@ function AuthShell({ portal, brand, children }) {
         <div className="auth-form"><span className="who"><p.Icon size={17} /> {p.who}</span>{children}</div>
         {/* The staff links are shown only on the super admin page, never to customers. */}
         {portal === 'customer' && <footer className="auth-foot">{brand}</footer>}
-        {portal === 'superadmin' && <footer className="auth-foot"><a href="#/hotel">Hotel sign in</a> / <a href="#/admin" aria-current="page">Super admin sign in</a></footer>}
+        {portal === 'superadmin' && <footer className="auth-foot"><a href={link('hotel')}>Hotel sign in</a></footer>}
       </section>
     </main>
   );
@@ -44,38 +44,48 @@ const Back = ({ children, onClick }) => <button type="button" className="text ba
 
 export default function LoginPage({ portal, brand, phone, start = 'login', onSignedIn, message }) {
   const [mode, setMode] = useState(start); // login, signup, forgot, reset
-  const [who, setWho] = useState({ mobile: '', email: '' }); // carried from one page to the next
+  const [who, setWho] = useState(''); // mobile number or email, carried from one page to the next
   const [note, setNote] = useState(message);
+  const [options, setOptions] = useState(null);
+  useEffect(() => { apiRequest('/options').then(setOptions).catch(() => {}); }, []);
   const show = (next, said = '') => { setMode(next); setNote(said); };
-  const shared = { portal, phone, who, setWho, show, onSignedIn };
+  const shared = { portal, phone, who, setWho, show, onSignedIn, options };
   const Page = { login: SignIn, signup: SignUp, forgot: Forgot, reset: Reset }[mode];
   return <AuthShell portal={portal} brand={brand}><div className="auth-step" key={mode}><Page {...shared} note={note} /></div></AuthShell>;
 }
 
+// One box for both, so nobody has to work out which of two fields to fill.
+const LoginName = (props) => <TextField name="username" label="Mobile number or email" Icon={UserRound} autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={254} placeholder="98765 43210" {...props} />;
+const nameError = (v) => { const { error } = readLoginName(v.login); return error ? { login: error } : {}; };
+// The API names the wrong field "mobile" or "email"; here both are the same box.
+const ask = async (path, { login, ...body }) => {
+  const { mobile, email } = readLoginName(login);
+  try { return await apiRequest(path, { body: { ...body, mobile, email } }); } catch (e) { if (e.fields) e.fields = { ...e.fields, login: e.fields.mobile || e.fields.email || '' }; throw e; }
+};
+
 function SignIn({ portal, who, setWho, show, onSignedIn, note }) {
-  const f = useForm({ ...who, password: '' }, validateLogin);
+  const f = useForm({ login: who, password: '' }, (v) => ({ ...nameError(v), ...(v.password ? {} : { password: 'Enter your password' }) }));
   const customer = portal === 'customer';
-  const send = async (v) => onSignedIn(await apiRequest('/auth/login', { body: { ...v, portal } }));
   const other = f.problem?.portal && portals[f.problem.portal];
+  const leave = (next) => { setWho(f.v.login); show(next); };
   return <>
     {customer && <Back onClick={() => go('')}>Menu</Back>}
     <h1>{portals[portal].title}</h1>
-    <p className="auth-sub">Use your mobile number. Email also works.</p>
     <Notice kind="info">{note}</Notice>
-    <form onSubmit={f.submit(send)} noValidate>
-      <MobileField {...f.field('mobile')} />
-      <TextField name="email" label="Email" optional Icon={Mail} type="email" inputMode="email" autoComplete="email" placeholder="name@example.com" {...f.field('email')} />
-      <PasswordField Icon={Lock} {...f.field('password')} />
-      <button type="button" className="text forgot" onClick={() => { setWho({ mobile: f.v.mobile, email: f.v.email }); show('forgot'); }}>Forgot password?</button>
+    <form onSubmit={f.submit(async (v) => onSignedIn(await ask('/auth/login', { ...v, portal })))} noValidate>
+      <LoginName {...f.field('login')} />
+      <PasswordField Icon={Lock} placeholder="" {...f.field('password')} />
+      <button type="button" className="text forgot" onClick={() => leave('forgot')}>Forgot password?</button>
       <Notice>{f.problem?.message}</Notice>
       {other && <button type="button" className="btn ghost full" onClick={() => go(other.path)}>Go to {other.title.toLowerCase()}</button>}
       <Submit busy={f.busy}>Sign in</Submit>
     </form>
-    {customer && <p className="auth-alt">New here? <button type="button" className="text" onClick={() => { setWho({ mobile: f.v.mobile, email: f.v.email }); show('signup'); }}>Create an account</button></p>}</>;
+    {customer && <p className="auth-alt">New here? <button type="button" className="text" onClick={() => leave('signup')}>Create an account</button></p>}</>;
 }
 
 function SignUp({ who, show, onSignedIn }) {
-  const f = useForm({ name: '', ...who, password: '', repeat: '' }, (v) => { const e = validateSignup(v); const r = validateRepeat(v.password, v.repeat); return r ? { ...e, repeat: r } : e; });
+  const typed = readLoginName(who);
+  const f = useForm({ name: '', mobile: typed.mobile || '', email: typed.email || '', password: '', repeat: '' }, (v) => { const e = validateSignup(v); const r = validateRepeat(v.password, v.repeat); return r ? { ...e, repeat: r } : e; });
   const send = async ({ repeat: _r, ...v }) => onSignedIn(await apiRequest('/auth/signup', { body: v }));
   return <>
     <Back onClick={() => show('login')}>Sign in</Back>
@@ -84,7 +94,7 @@ function SignUp({ who, show, onSignedIn }) {
     <form onSubmit={f.submit(send)} noValidate>
       <TextField name="name" label="Your name" Icon={User} autoComplete="name" maxLength={100} placeholder="Full name" {...f.field('name')} />
       <MobileField {...f.field('mobile')} />
-      <TextField name="email" label="Email" optional Icon={Mail} type="email" inputMode="email" autoComplete="email" placeholder="name@example.com" {...f.field('email')} />
+      <TextField name="email" label="Email" optional hint="Add it to reset a forgotten password yourself." Icon={Mail} type="email" inputMode="email" autoComplete="email" placeholder="name@example.com" {...f.field('email')} />
       <PasswordField Icon={Lock} autoComplete="new-password" {...f.field('password')} />
       <PasswordField name="repeat" label="Repeat password" Icon={Lock} autoComplete="new-password" {...f.field('repeat')} />
       <PasswordRules password={f.v.password} repeat={f.v.repeat} />
@@ -94,53 +104,65 @@ function SignUp({ who, show, onSignedIn }) {
     <p className="auth-alt">Already have an account? <button type="button" className="text" onClick={() => show('login')}>Sign in</button></p></>;
 }
 
-function Forgot({ portal, who, setWho, show }) {
-  const f = useForm(who, (v) => { const { password: _p, ...e } = validateLogin({ ...v, password: 'not-asked1' }); return e; });
-  if (portal === 'superadmin') return <>
-    <Back onClick={() => show('login')}>Sign in</Back>
-    <h1>Forgot password?</h1><p className="auth-sub">Only you can reset this login, from the server settings.</p>
-    <ol className="next"><li>Open <b>Vercel &gt; Settings &gt; Environment Variables</b>. On the hotel’s computer, open <b>server/.env</b> instead.</li><li>Change <b>SUPERADMIN_PASSWORD</b> (or <b>SUPERADMIN_PIN</b>, if you have that one) to a new password: 8 to 12 letters and numbers.</li><li>Redeploy or restart, then sign in with it.</li></ol></>;
+const ResetSteps = ({ at }) => <ol className="auth-steps" aria-label="Steps">{['Your login', 'Code and new password'].map((x, i) => <li key={x} aria-current={at === i ? 'step' : undefined}><i>{i + 1}</i>{x}</li>)}</ol>;
+const mailText = 'If this login has an email, a 6-digit code is on its way to it. It can take a minute; look in spam too. It works for 15 minutes.';
+const callText = (portal) => `Request sent. ${portal === 'customer' ? 'The hotel' : 'The super admin'} will send a 6-digit code to your registered mobile number by WhatsApp or a call. It works for 2 hours.`;
+
+function Forgot({ portal, who, setWho, show, options }) {
+  const f = useForm({ login: who }, nameError);
   const send = async (v) => {
-    const { mail } = await apiRequest('/auth/forgot', { body: { ...v, portal } });
-    setWho(v);
-    show('reset', mail ? 'If this login has an email, we sent a 6-digit code to it. Otherwise the super admin will call you with one.' : 'Request sent. The super admin will contact you on your registered number with a 6-digit code.');
+    const { mail } = await ask('/auth/forgot', { ...v, portal });
+    setWho(v.login);
+    show('reset', mail ? mailText : callText(portal));
   };
+  const envHelp = <ol className="next"><li>Open <b>Vercel &gt; Settings &gt; Environment Variables</b>. On the hotel’s computer, open <b>server/.env</b> instead.</li><li>Change <b>SUPERADMIN_PASSWORD</b> (or <b>SUPERADMIN_PIN</b>, if you have that one) to a new password.</li><li>Redeploy or restart, then sign in with it.</li></ol>;
+  if (portal === 'superadmin' && !options?.mailCodes) return <><Back onClick={() => show('login')}>Sign in</Back><h1>Forgot password?</h1><p className="auth-sub">Only you can reset this login, from the server settings.</p>{envHelp}</>;
   return <>
     <Back onClick={() => show('login')}>Sign in</Back>
     <h1>Forgot password?</h1>
-    <p className="auth-sub">First, tell us which login is yours. You then get a reset code, so nobody else can change your password.</p>
+    <ResetSteps at={0} />
     <form onSubmit={f.submit(send)} noValidate>
-      <MobileField {...f.field('mobile')} />
-      <TextField name="email" label="Email" optional Icon={Mail} type="email" inputMode="email" autoComplete="email" placeholder="name@example.com" {...f.field('email')} />
+      <LoginName {...f.field('login')} />
       <Notice>{f.problem?.message}</Notice>
-      <Submit busy={f.busy}>Get a reset code</Submit>
+      <Submit busy={f.busy}>{options?.mailCodes ? 'Email me a code' : 'Get a reset code'}</Submit>
     </form>
-    <p className="auth-alt">Have a code? <button type="button" className="text" onClick={() => { setWho({ mobile: f.v.mobile, email: f.v.email }); show('reset'); }}>Set a new password</button></p></>;
+    <p className="auth-alt">Have a code? <button type="button" className="text" onClick={() => { setWho(f.v.login); show('reset'); }}>Set a new password</button></p>
+    {portal === 'superadmin' && <details><summary>No email on this login?</summary>{envHelp}</details>}</>;
 }
 
-function Reset({ portal, phone, who, show, note }) {
-  const known = Boolean(who.mobile || who.email);
-  const f = useForm({ ...who, code: '', password: '', repeat: '' }, (v) => {
-    const { password: _p, ...e } = validateLogin({ ...v, password: 'not-asked1' });
-    const more = { code: validateCode(v.code), password: validateNewPassword(v.password, v), repeat: validateRepeat(v.password, v.repeat) };
-    for (const [k, m] of Object.entries(more)) if (m) e[k] = m;
-    return e;
+function Reset({ portal, phone, who, show, note, options }) {
+  const f = useForm({ login: who, code: '', password: '', repeat: '' }, (v) => {
+    const { mobile, email } = readLoginName(v.login);
+    const all = { ...nameError(v), code: validateCode(v.code), password: validateNewPassword(v.password, { mobile, email }), repeat: validateRepeat(v.password, v.repeat) };
+    return Object.fromEntries(Object.entries(all).filter(([, m]) => m));
   });
-  const send = async ({ repeat: _r, ...v }) => { await apiRequest('/auth/reset', { body: { ...v, portal } }); show('login', 'Password changed. Sign in with your new password.'); };
+  const [said, setSaid] = useState(note); const [problem, setProblem] = useState('');
+  // A short wait between codes, so a slow email does not lead to five of them.
+  const [left, setLeft] = useState(note ? 45 : 0);
+  useEffect(() => { if (!left) return undefined; const t = setTimeout(() => setLeft(left - 1), 1000); return () => clearTimeout(t); }, [left]);
+  const again = async () => {
+    setProblem(''); setLeft(45);
+    try { const { mail } = await ask('/auth/forgot', { login: f.v.login, portal }); setSaid(mail ? `New code requested. Only the newest code works. ${mailText}` : callText(portal)); } catch (e) { setProblem(e.message); setLeft(0); }
+  };
+  const send = async ({ repeat: _r, ...v }) => { await ask('/auth/reset', { ...v, portal }); show('login', 'Password changed, and other devices were signed out. Sign in with your new password.'); };
+  const number = (phone || '').replace(/\D/g, '').slice(-10);
+  const help = portal === 'customer' && number.length === 10 && options && !options.mailCodes;
   return <>
     <Back onClick={() => show('forgot')}>Back</Back>
     <h1>Set a new password</h1>
-    <Notice kind="info">{note}</Notice>
-    {phone && portal === 'customer' && <p className="auth-sub">In a hurry? Call the hotel: <a href={`tel:${phone}`}>{phone}</a></p>}
+    <ResetSteps at={1} />
+    <Notice kind="info">{said}</Notice>
+    {help && <a className="btn ghost full" target="_blank" rel="noreferrer" href={`https://wa.me/91${number}?text=${encodeURIComponent('Hello, I asked for a password reset code. Please send it to my registered number.')}`}><MessageCircle size={18} /> Message the hotel on WhatsApp</a>}
     <form onSubmit={f.submit(send)} noValidate>
-      {(!known || f.field('mobile').error) && <MobileField {...f.field('mobile')} />}
-      <TextField name="code" label="Reset code" Icon={KeyRound} inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="6-digit code" {...f.field('code')} onChange={(x) => f.field('code').onChange(x.replace(/\D/g, '').slice(0, 6))} />
+      {(!who || f.field('login').error) && <LoginName {...f.field('login')} />}
+      <TextField name="code" label="6-digit code" Icon={KeyRound} inputMode="numeric" autoComplete="one-time-code" placeholder="000000" {...f.field('code')} onChange={(x) => f.field('code').onChange(x.replace(/\D/g, '').slice(0, 6))} />
       <PasswordField label="New password" Icon={Lock} autoComplete="new-password" {...f.field('password')} />
-      <PasswordField name="repeat" label="Repeat new password" Icon={Lock} autoComplete="new-password" {...f.field('repeat')} />
+      <PasswordField name="repeat" label="Repeat new password" placeholder="" Icon={Lock} autoComplete="new-password" {...f.field('repeat')} />
       <PasswordRules password={f.v.password} repeat={f.v.repeat} />
-      <Notice>{f.problem?.message}</Notice>
+      <Notice>{f.problem?.message || problem}</Notice>
       <Submit busy={f.busy}>Change password</Submit>
-    </form></>;
+    </form>
+    <p className="auth-alt">No code yet? <button type="button" className="text" disabled={left > 0 || !f.v.login} onClick={again}>{left > 0 ? `Ask again in ${left} s` : 'Send a new code'}</button></p></>;
 }
 
 // Used at the first sign-in with a one-time password, and from the account pages.
@@ -157,5 +179,5 @@ export function ChangePassword({ token, user, forced, onDone, onSignOut }) {
     <PasswordRules password={f.v.newPassword} repeat={f.v.repeat} />
     <Notice>{f.problem?.message}</Notice><Submit busy={f.busy}>Save new password</Submit></form>;
   if (!forced) return form;
-  return <AuthShell portal={user.role} brand={user.hotelName}><div className="auth-step"><h1>Set your own password</h1><p className="auth-sub">Hello {user.name}. Choose a new password that only you know: 8 to 12 letters and numbers.</p>{form}<p className="auth-alt"><button type="button" className="text" onClick={onSignOut}>Sign out</button></p></div></AuthShell>;
+  return <AuthShell portal={user.role} brand={user.hotelName}><div className="auth-step"><h1>Set your own password</h1><p className="auth-sub">Hello {user.name}. Choose a new password that only you know.</p>{form}<p className="auth-alt"><button type="button" className="text" onClick={onSignOut}>Sign out</button></p></div></AuthShell>;
 }

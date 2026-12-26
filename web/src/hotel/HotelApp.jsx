@@ -1,19 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Banknote, BarChart3, Bell, Boxes, KeyRound, LogOut, Receipt, ReceiptText, Settings, Store, UtensilsCrossed } from 'lucide-react';
-import { Dialog, Notice, go, useLoad, useToast } from '../ui.jsx';
+import { Banknote, BarChart3, Bell, Boxes, KeyRound, LayoutDashboard, Star, WalletMinimal, LogOut, Receipt, ReceiptText, Settings, Store, UtensilsCrossed } from 'lucide-react';
+import { Dialog, Notice, go, link, useLoad, useToast } from '../ui.jsx';
 import { ChangePassword } from '../LoginPage.jsx';
 import Shell from '../Shell.jsx';
 import Billing from './Billing.jsx';
 import OnlineOrders from './OnlineOrders.jsx';
 import Bills from './Bills.jsx';
 import Sales from './Sales.jsx';
+import Dashboard from './Dashboard.jsx';
+import Ratings from './Ratings.jsx';
+import Wallet from './Wallet.jsx';
 import Cash from './Cash.jsx';
 import Stock from './Stock.jsx';
 import MenuPage from './MenuPage.jsx';
 import HotelSettings from './HotelSettings.jsx';
 
 const pages = [
-  ['billing', 'Billing', Receipt, Billing], ['orders', 'Orders', Bell, OnlineOrders], ['cash', 'Cash', Banknote, Cash], ['sales', 'Sales', BarChart3, Sales],
+  ['billing', 'Billing', Receipt, Billing], ['orders', 'Orders', Bell, OnlineOrders], ['dashboard', 'Dashboard', LayoutDashboard, Dashboard], ['cash', 'Cash', Banknote, Cash],
+  ['wallet', 'Wallet', WalletMinimal, Wallet], ['ratings', 'Ratings', Star, Ratings], ['sales', 'Sales', BarChart3, Sales],
   ['bills', 'Past bills', ReceiptText, Bills], ['stock', 'Stock', Boxes, Stock], ['menu', 'Menu', UtensilsCrossed, MenuPage], ['settings', 'Settings', Settings, HotelSettings],
 ];
 
@@ -50,9 +54,9 @@ export default function HotelApp({ session, path, base, hotelId, asAdmin }) {
   const h = info.data?.hotel;
   return (
     <Shell theme="hotel" Icon={Store} title={h?.name || session.user.hotelName || 'Hotel'} sub={asAdmin ? 'Opened by super admin' : session.user.name} current={page[0]}
-      nav={pages.map(([id, label, Icon]) => ({ id, label, Icon, href: `#/${base}/${id}`, count: id === 'orders' ? waiting : 0 }))}
+      nav={pages.map(([id, label, Icon]) => ({ id, label, Icon, href: link(`${base}/${id}`), count: id === 'orders' ? waiting : id === 'wallet' ? info.data?.topups || 0 : 0 }))}
       actions={asAdmin ? [{ label: 'Back to super admin', Icon: LogOut, onClick: () => go('admin/hotels') }] : [{ label: 'Change password', Icon: KeyRound, onClick: () => setAccount(true) }, { label: 'Sign out', Icon: LogOut, onClick: () => session.signOut() }]}
-      top={h && <>{waiting > 0 && <a className="pill hot" href={`#/${base}/orders`}>{waiting} new {waiting === 1 ? 'order' : 'orders'}</a>}<a className={`pill ${info.data.drawerOpen ? 'on' : ''}`} href={`#/${base}/cash`}>Drawer {info.data.drawerOpen ? 'open' : 'closed'}</a><a className={`pill ${h.acceptingOnline ? 'on' : ''}`} href={`#/${base}/settings`}>Online {h.acceptingOnline ? 'on' : 'paused'}</a></>}>
+      top={h && <>{waiting > 0 && <a className="pill hot" href={link(`${base}/orders`)}>{waiting} new {waiting === 1 ? 'order' : 'orders'}</a>}<a className={`pill ${info.data.drawerOpen ? 'on' : ''}`} href={link(`${base}/cash`)}>Drawer {info.data.drawerOpen ? 'open' : 'closed'}</a><a className={`pill ${h.acceptingOnline ? 'on' : ''}`} href={link(`${base}/settings`)}>Online {h.acceptingOnline ? 'on' : 'paused'}</a></>}>
       {info.error && <Notice>{info.error}</Notice>}
       {info.data ? <Page call={call} hotel={h} info={info.data} refresh={info.reload} toast={toast} base={base} token={session.token} /> : !info.error && <div className="skeleton" aria-label="Loading"><i /><i /><i /></div>}
       {account && <Dialog title="Change password" onClose={() => setAccount(false)}><ChangePassword token={session.token} user={session.user} onDone={(u) => { session.setUser(u); setAccount(false); toast.show('Password changed'); }} /></Dialog>}

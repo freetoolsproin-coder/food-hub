@@ -7,10 +7,12 @@ import CustomerApp from './customer/CustomerApp.jsx';
 import HotelApp from './hotel/HotelApp.jsx';
 import AdminApp from './admin/AdminApp.jsx';
 import { apiRequest, readToken, saveToken } from './auth.js';
-import { Notice, useHash } from './ui.jsx';
+import { Notice, moveOldLinks, usePath } from './ui.jsx';
+
+moveOldLinks();
 
 // Three separate logins, each with its own page and its own saved sign-in:
-//   #/        customer        #/hotel   hotel billing        #/admin   super admin
+//   /user     customer (also /)     /hotel   hotel billing     /admin   super admin
 function Portal({ portal, start, children }) {
   const [token, setToken] = useState(() => readToken(portal));
   const [user, setUser] = useState(null);
@@ -45,9 +47,9 @@ function Portal({ portal, start, children }) {
 }
 
 function App() {
-  const path = useHash();
+  const path = usePath();
   if (path[0] === 'hotel') return <Portal key="hotel" portal="hotel" start={path[1]}>{(s) => <HotelApp session={s} path={path.slice(1)} base="hotel" hotelId={s.user.hotelId} />}</Portal>;
   if (path[0] === 'admin') return <Portal key="admin" portal="superadmin" start={path[1]}>{(s) => <AdminApp session={s} path={path.slice(1)} />}</Portal>;
-  return <Portal key="customer" portal="customer">{(s) => <CustomerApp session={s} path={path} />}</Portal>;
+  return <Portal key="customer" portal="customer">{(s) => <CustomerApp session={s} path={path[0] === 'user' ? (path.length > 1 ? path.slice(1) : ['']) : path} />}</Portal>;
 }
 createRoot(document.getElementById('root')).render(<App />);

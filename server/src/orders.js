@@ -1,6 +1,7 @@
 // Building, numbering and changing orders. Used by the customer, hotel and super admin routes.
 import { db, orders, saveOrder } from './store.js';
-import { fail, newId, cleanText, findHotel } from './lib.js';
+import { fail, newId, cleanText, findHotel, findUserByMobile } from './lib.js';
+import { giveCashback, credit, refundOrder } from './wallet.js';
 import { NOTE_MAX, SPICE_LEVELS, ONLINE_STEPS, checkCoupon, istDate, round2, unitPrice } from '../../shared/pricing.js';
 
 export const isVoid = (o) => Boolean(o.voided) || o.status === 'Cancelled';
@@ -92,20 +93,33 @@ export function readPayments(raw, total, shift) {
 }
 export const cashPaid = (order) => round2((order.payments || []).filter((p) => p.mode === 'Cash').reduce((s, p) => s + p.amount, 0));
 
-// Undo a sale: put the stock back and take any cash back out of the drawer.
-export function cancelOrder(order, user, reason) {
+// What the hotel still has to collect: the total less what was paid from the wallet or online.
+export const paidOf = (order) => round2((order.payments || []).reduce((s, p) => s + p.amount, 0));
+
+// Undo a sale: put the stock back and give back what was paid. For a counter bill the money goes
+// back the way it came (cash out of the drawer), or into the customer's wallet with refundTo 'wallet'.
+export async function cancelOrder(order, user, reason, refundTo = 'wallet') {
   if (isVoid(order)) fail(409, 'This is already cancelled');
-  const cash = cashPaid(order);
+  const counter = order.channel === 'counter';
+  const holder = counter && refundTo === 'wallet' ? findUserByMobile(order.mobile) : null;
+  if (counter && refundTo === 'wallet' && (holder?.role !== 'customer' || holder.blocked)) fail(400, 'The mobile number on this bill has no customer account. Refund the way it was paid.');
+  if (holder && !findHotel(order.hotelId).acceptsWallet) fail(400, 'This hotel does not use the wallet');
+  const cash = holder ? 0 : cashPaid(order);
   const shift = cash ? needShift(order.hotelId) : null;
   moveStock(order.items, 1);
   const at = new Date().toISOString();
-  if (order.channel === 'counter') order.voided = { at, by: user.name, reason };
+  if (counter) order.voided = { at, by: user.name, reason };
   else {
     order.status = 'Cancelled';
     order.cancelReason = reason;
     order.timeline.push({ status: 'Cancelled', at, by: user.role === 'customer' ? 'Customer' : 'Hotel' });
   }
   if (shift) shift.movements.push({ id: newId(), type: 'out', category: 'Refund', amount: cash, note: `${order.billNo}: ${reason}`, at, by: user.name });
+  if (holder) {
+    credit(holder.id, { type: 'refund', amount: order.total, orderId: order.id, hotelId: order.hotelId, note: `Bill ${order.billNo} cancelled`, by: user.name });
+    order.refund = { to: 'wallet', wallet: order.total, status: 'done', at };
+  }
+  if (!counter) await refundOrder(order, refundTo, user);
   saveOrder(order);
 }
 
@@ -116,7 +130,9 @@ export function moveOrder(order, status, { payments, etaMinutes } = {}) {
   if (from === -1 || from === steps.length - 1) fail(409, `This order is already ${order.status.toLowerCase()}`);
   if (status !== steps[from + 1]) fail(409, `The next step is “${steps[from + 1]}”. Refresh to see the latest status.`);
   const hotel = findHotel(order.hotelId);
-  if (from + 1 === steps.length - 1) order.payments = readPayments(payments, order.total, needShift(order.hotelId));
+  const last = from + 1 === steps.length - 1;
+  const due = round2(order.total - paidOf(order));
+  if (last && due > 0) order.payments = [...(order.payments || []), ...readPayments(payments, due, needShift(order.hotelId))];
   if (status === 'Accepted') {
     giveBillNumber(order, hotel);
     const asked = Number(etaMinutes);
@@ -126,6 +142,7 @@ export function moveOrder(order, status, { payments, etaMinutes } = {}) {
   }
   order.status = status;
   order.timeline.push({ status, at: new Date().toISOString(), by: 'Hotel' });
+  if (last) giveCashback(order);
   saveOrder(order);
 }
 

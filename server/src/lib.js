@@ -34,13 +34,17 @@ export function publicUser(user) {
   };
 }
 
-export async function hashPassword(password, salt = randomBytes(16)) {
-  const hash = await scrypt(password, salt, 64);
-  return { salt: salt.toString('hex'), passwordHash: hash.toString('hex') };
+// scrypt settings. Version 2 follows OWASP (N=2^15, r=8, p=3); older passwords are moved to it at
+// the next sign-in.
+const KDF = { 1: { N: 16384, r: 8, p: 1 }, 2: { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 } };
+export const KDF_NOW = 2;
+export async function hashPassword(password, salt = randomBytes(16), kdf = KDF_NOW) {
+  const hash = await scrypt(password, salt, 64, KDF[kdf]);
+  return { salt: salt.toString('hex'), passwordHash: hash.toString('hex'), kdf };
 }
 export async function passwordMatches(password, user) {
   if (!user?.salt || !user?.passwordHash) return false;
-  const { passwordHash } = await hashPassword(password, Buffer.from(user.salt, 'hex'));
+  const { passwordHash } = await hashPassword(password, Buffer.from(user.salt, 'hex'), user.kdf || 1);
   const a = Buffer.from(user.passwordHash, 'hex');
   const b = Buffer.from(passwordHash, 'hex');
   return a.length === b.length && timingSafeEqual(a, b);

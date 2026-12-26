@@ -3,8 +3,8 @@
 // Email is optional. Each validate function returns an error message, or '' when valid.
 
 export const PASSWORD_MIN = 8;
-export const PASSWORD_MAX = 12;
-export const PASSWORD_HINT = '8-12 characters and numbers';
+export const PASSWORD_MAX = 64; // long pass phrases and password managers are welcome
+export const PASSWORD_HINT = 'At least 8 characters';
 
 // Accepts "98765 43210", "+91 98765-43210" or "098765 43210" and returns "9876543210".
 export function normalizeMobile(value) {
@@ -45,7 +45,7 @@ export function validateName(value, label = 'name') {
   return '';
 }
 
-const common = ['password', 'qwerty', 'abc123', 'admin123', 'welcome', 'iloveyou', 'letmein', '12345678', '11111111'];
+const common = ['password', 'passw0rd', 'p@ssword', 'welcome1', '1q2w3e', '1qaz2wsx', 'asdfgh', 'india123', 'krishna', 'ganesh', 'sairam', 'jaishree', 'foodhub', 'qwerty', 'abc123', 'admin123', 'welcome', 'iloveyou', 'letmein', '12345678', '11111111'];
 // The separate checks, so the sign-up page can tick them off one by one.
 export const passwordChecks = (value) => {
   const v = typeof value === 'string' ? value : '';
@@ -56,8 +56,8 @@ export function validateNewPassword(value, { mobile = '', name = '', email = '' 
   const password = typeof value === 'string' ? value : '';
   if (!password) return 'Enter a password';
   if (/\s/.test(password)) return 'Password cannot have spaces';
-  if (password.length < PASSWORD_MIN) return `Password is too short. Use ${PASSWORD_MIN} to ${PASSWORD_MAX} characters.`;
-  if (password.length > PASSWORD_MAX) return `Password is too long. Use ${PASSWORD_MIN} to ${PASSWORD_MAX} characters.`;
+  if (password.length < PASSWORD_MIN) return `Password is too short. Use at least ${PASSWORD_MIN} characters.`;
+  if (password.length > PASSWORD_MAX) return `Password can be at most ${PASSWORD_MAX} characters`;
   const checks = passwordChecks(password);
   if (!checks.letter) return 'Add at least one letter';
   if (!checks.number) return 'Add at least one number';
@@ -71,7 +71,7 @@ export function validateNewPassword(value, { mobile = '', name = '', email = '' 
   return '';
 }
 
-// Passwords made before the 8-12 rule were 6 digits. They still work for one sign-in, after
+// Passwords made before the 8-character rule were 6 digits. They still work for one sign-in, after
 // which the app asks for a new one.
 export const isOldPin = (value) => /^\d{6}$/.test(String(value ?? ''));
 export const isEasyPin = (pin) => /^(\d)\1{5}$/.test(pin) || '01234567890'.includes(pin) || '09876543210'.includes(pin) || /^(\d\d)\1\1$/.test(pin) || /^(\d{3})\1$/.test(pin);
@@ -84,7 +84,7 @@ export function validateLogin({ mobile, email, password }) {
   if (mobileError) errors.mobile = mobileError;
   if (emailError) errors.email = emailError;
   if (typeof password !== 'string' || !password) errors.password = 'Enter your password';
-  else if (!isOldPin(password) && (password.length < PASSWORD_MIN || password.length > PASSWORD_MAX)) errors.password = `Password must be ${PASSWORD_MIN} to ${PASSWORD_MAX} characters`;
+  else if (password.length > PASSWORD_MAX) errors.password = `Password can be at most ${PASSWORD_MAX} characters`;
   return errors;
 }
 
@@ -95,5 +95,12 @@ export function validateSignup({ name, mobile, email, password }) {
   return errors;
 }
 
+// One box for "mobile number or email". Returns what to send, and a message when it is neither.
+export function readLoginName(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return { error: 'Enter your mobile number or email' };
+  if (/[a-z@]/i.test(text)) return { email: normalizeEmail(text), mobile: '', error: validateEmail(text) };
+  return { mobile: normalizeMobile(text), email: '', error: validateMobile(text) };
+}
 export const validateCode = (value) => (!value ? 'Enter the reset code' : /^\d{6}$/.test(value) ? '' : 'Reset code must be 6 digits');
 export const validateRepeat = (password, repeat) => (!repeat ? 'Type the password again' : password !== repeat ? 'The two passwords do not match' : '');

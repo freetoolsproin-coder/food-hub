@@ -10,20 +10,30 @@ try {
   if (error.code !== 'ENOENT') console.warn(`Could not read server/.env: ${error.message}`);
 }
 
-const { db, orders, save, saveOrder, findOrder, dataDir, storage, withStore } = await import('./store.js');
-const { audit, cleanText, createSession, endSessionsFor, fail, findHotel, findUserByEmail, findUserByMobile, forPasswordChange, hashPassword, limiter, newId, passwordMatches, publicUser, randomCode, randomPassword, requireAuth, route, ApiError } = await import('./lib.js');
+const { db, findRecord, ledger, orders, save, saveOrder, saveRecord, findOrder, dataDir, storage, withStore } = await import('./store.js');
+const { KDF_NOW, audit, cleanText, createSession, endSessionsFor, fail, findHotel, findUserByEmail, findUserByMobile, forPasswordChange, hashPassword, limiter, newId, passwordMatches, publicUser, randomCode, randomPassword, requireAuth, route, ApiError } = await import('./lib.js');
 const { cancelOrder, findCouponFor, giveTokenNumber, moveStock, readItems, requireCoupon } = await import('./orders.js');
+const { addTopup, balanceOf, checkTopup, credit, expireOld, moveRefundToSource, payFromWallet, rules, topupsOf, walletView } = await import('./wallet.js');
+const { capturedPayment, gatewayKey, gatewayReady, signatureOk, startPayment, webhookOk } = await import('./gateway.js');
+const { mailReady, sendMail } = await import('./mail.js');
+const { validateUtr } = await import('../../shared/wallet.js');
 const { hotel: hotelRoutes } = await import('./hotel.js');
 const { admin: adminRoutes } = await import('./admin.js');
 const { isEasyPin, isOldPin, normalizeEmail, normalizeMobile, validateCode, validateEmail, validateLogin, validateMobile, validateName, validateNewPassword, validateSignup } = await import('../../shared/validation.js');
-const { computeBill, fromIst, hotelStatus, istClock, istDate } = await import('../../shared/pricing.js');
+const { computeBill, hotelStatus, istClock, istDate, round2 } = await import('../../shared/pricing.js');
 
 const app = express();
 app.disable('x-powered-by');
 // On Vercel requests arrive through its proxy; trust it so req.ip is the visitor's address.
 app.set('trust proxy', process.env.VERCEL ? true : 'loopback');
 app.use(cors());
-app.use(express.json({ limit: '200kb' }));
+app.use((_req, res, next) => {
+  // Answers hold personal data: never cached, framed or guessed at by a browser.
+  res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Strict-Transport-Security': 'max-age=31536000' });
+  next();
+});
+// The payment service signs the exact bytes it sends, so they are kept for checking.
+app.use(express.json({ limit: '200kb', verify: (req, _res, raw) => { if (req.originalUrl.startsWith('/api/payments/webhook')) req.rawBody = raw; } }));
 
 // ---------- first logins, from server/.env ----------
 // Creates the super admin and the first hotel login. Changing a MOBILE or PASSWORD in server/.env
@@ -43,6 +53,9 @@ async function ensureLogin(role, prefix) {
   const online = storage !== 'file' || process.env.NODE_ENV === 'production';
   const problem = validateMobile(mobile) || (isOldPin(password) ? (online && isEasyPin(password) ? 'Use 8 to 12 letters and numbers' : '') : validateNewPassword(password, { mobile }));
   if (problem) { setupProblem[role] = `${prefix}_MOBILE or ${prefix}_PASSWORD was not accepted: ${problem}`; console.warn(`${label} login NOT updated. Check ${prefix}_MOBILE and ${prefix}_PASSWORD: ${problem}.`); return; }
+  // An email lets this person reset the password without help. One added in the app is left alone.
+  const email = normalizeEmail(process.env[`${prefix}_EMAIL`]);
+  const addEmail = (u) => { if (email && !u.email && !validateEmail(email) && !findUserByEmail(email)) { u.email = email; save(); } };
   const owner = findUserByMobile(mobile);
   if (owner && owner.role !== role) { console.warn(`${label} login NOT updated. ${prefix}_MOBILE already belongs to a ${owner.role} login. Use another number.`); return; }
   const user = db.users.find((u) => u.role === role && u.envPin) || owner;
@@ -50,10 +63,12 @@ async function ensureLogin(role, prefix) {
     if (role === 'hotel' && db.users.some((u) => u.role === 'hotel')) return;
     const hashed = await hashPassword(password);
     db.users.push({ id: newId('u'), name: cleanText(process.env[`${prefix}_NAME`], 100) || (role === 'superadmin' ? 'Super Admin' : 'Hotel Counter'), mobile, role, ...(role === 'hotel' ? { hotelId: db.restaurants[0].id } : {}), createdAt: new Date().toISOString(), mustChangePin: true, envPin: hashed, envMobile: mobile, ...hashed });
+    addEmail(db.users.at(-1));
     save();
     console.log(`${label} login created from server/.env`);
     return;
   }
+  addEmail(user);
   const newPassword = !(await passwordMatches(password, user.envPin));
   const newMobile = mobile !== (user.envMobile || user.mobile);
   if (!newPassword && !newMobile) return;
@@ -78,7 +93,7 @@ const start = () => (started ??= withStore(true, async () => {
 
 app.use('/api', async (req, res, next) => {
   if (req.path === '/health' || req.path.startsWith('/location/')) return next();
-  const write = req.method !== 'GET' || req.path === '/admin/backup';
+  const write = req.method !== 'GET' || ['/admin/backup', '/wallet'].includes(req.path); // opening the wallet writes off expired bonus
   const send = res.json.bind(res);
   if (storage === 'none' && write) return res.status(503).json({ error: 'The online database is not connected yet, so nothing can be saved. In Vercel, open this project, choose Storage, connect a Neon database, then redeploy.' });
   try {
@@ -96,8 +111,8 @@ app.use('/api', async (req, res, next) => {
 
 // ---------- public ----------
 const publicHotel = (h) => {
-  const { id, name, cuisine, image, rating, offer, address, phone, fee, minOrder, prepMinutes, openTime, closeTime, gstin, gstRate, pricesIncludeGst, acceptingOnline, active, fssai } = h;
-  return { id, name, cuisine, image, rating, offer, address, phone, fee, minOrder, prepMinutes, openTime, closeTime, gstin, gstRate, pricesIncludeGst, acceptingOnline, active, fssai, time: `${prepMinutes}–${prepMinutes + 10} min` };
+  const { id, name, cuisine, image, rating, offer, address, phone, fee, minOrder, prepMinutes, openTime, closeTime, gstin, gstRate, pricesIncludeGst, acceptingOnline, active, fssai, ratingCount = 0, acceptsWallet = false, upiId = '' } = h;
+  return { id, name, cuisine, image, rating, offer, address, phone, fee, minOrder, prepMinutes, openTime, closeTime, gstin, gstRate, pricesIncludeGst, acceptingOnline, active, fssai, ratingCount, acceptsWallet, upiId, time: `${prepMinutes}–${prepMinutes + 10} min` };
 };
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'FoodHub API' }));
 const publicHotels = () => db.restaurants.filter((h) => h.active !== false).map(publicHotel);
@@ -107,6 +122,8 @@ const publicFoods = (hotelId) => {
     .map(({ stock, lowStock, addedIn: _a, ...f }) => ({ ...f, soldOut: stock === 0, ...(stock !== null && stock > 0 && stock <= lowStock ? { left: stock } : {}) }));
 };
 app.get('/api/menu', (_req, res) => res.json({ hotels: publicHotels(), foods: publicFoods() }));
+// What this server can do, so the pages only offer what really works.
+app.get('/api/options', (_req, res) => res.json({ mailCodes: mailReady(), onlinePayment: gatewayReady(), wallet: { ...rules() } }));
 app.get('/api/restaurants', (_req, res) => res.json(publicHotels()));
 app.get('/api/foods', (req, res) => res.json(publicFoods(req.query.restaurantId)));
 
@@ -116,7 +133,7 @@ const HOUR = 60 * 60 * 1000;
 const byAccount = limiter('login', 5, MIN15);
 const byDevice = limiter('login-ip', 40, MIN15);
 const signups = limiter('signup', 20, HOUR);
-const resetAsks = limiter('forgot', 3, HOUR);
+const resetAsks = limiter('forgot', 5, HOUR);
 const resetAsksByDevice = limiter('forgot-ip', 10, HOUR);
 const resetTries = limiter('reset', 5, MIN15);
 const portals = { customer: 'User', hotel: 'Hotel', superadmin: 'Super admin' };
@@ -176,6 +193,7 @@ app.post('/api/auth/login', route(async (req, res) => {
   if (user.role !== portal) fail(403, `This is a ${portals[user.role].toLowerCase()} login. Use the ${portals[user.role].toLowerCase()} sign-in page.`, { portal: user.role });
   if (user.role === 'hotel' && findHotel(user.hotelId)?.active === false) fail(403, 'This hotel has been switched off by the super admin');
   if (isOldPin(body.password)) user.mustChangePin = true; // move old 6-digit passwords to the new rule
+  if (user.kdf !== KDF_NOW) Object.assign(user, await hashPassword(body.password)); // and old hashes to the stronger one
   user.lastLoginAt = new Date().toISOString();
   delete user.resetRequestedAt;
   delete user.reset;
@@ -185,35 +203,39 @@ app.post('/api/auth/login', route(async (req, res) => {
 // Forgot password, step 1. The code goes by email when an email service is set up and the login has
 // an email; otherwise the super admin sees the request and gives the code on the phone. The answer
 // is the same whether or not the login exists.
-const mailReady = () => Boolean(process.env.RESEND_API_KEY && process.env.MAIL_FROM);
-async function mailCode(user, code) {
-  const response = await fetch(process.env.RESEND_URL || 'https://api.resend.com/emails', {
-    method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(5000),
-    body: JSON.stringify({ from: process.env.MAIL_FROM, to: [user.email], subject: `${code} is your password reset code`, text: `Your password reset code is ${code}. It works for 15 minutes.\n\nIf you did not ask for this, ignore this email. Your password has not changed.` }),
-  });
-  if (!response.ok) throw new Error(`email service answered ${response.status}`);
-}
+const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const brand = () => db.restaurants[0]?.name || 'FoodHub';
 app.post('/api/auth/forgot', route(async (req, res) => {
   const { mobile, email, portal } = req.body || {};
   const fields = validateLogin({ mobile, email, password: 'not-asked1' });
   if (Object.keys(fields).length) badFields(fields);
   const { user, key } = whoIs({ mobile, email });
   if (!resetAsksByDevice.allow(req.ip)) fail(429, `Too many requests from this device. ${wait(resetAsksByDevice.minutes(req.ip))}`);
-  if (!resetAsks.allow(key)) fail(429, `You have already asked 3 times. ${wait(resetAsks.minutes(key))}`);
-  if (user && !user.blocked && user.role !== 'superadmin' && user.role === portal) {
+  if (!resetAsks.allow(key)) fail(429, `You have asked several times. ${wait(resetAsks.minutes(key))}`);
+  // Sending an email takes time; answering at the same speed either way gives nothing away.
+  const even = mailReady() ? pause(1500) : null;
+  if (user && !user.blocked && user.role === portal && (user.role !== 'superadmin' || (mailReady() && user.email))) {
     user.resetRequestedAt = new Date().toISOString();
     if (mailReady() && user.email) {
       const code = randomCode();
       try {
-        await mailCode(user, code);
-        user.reset = { ...(await hashPassword(code)), expiresAt: Date.now() + MIN15, tries: 0 };
+        const hashed = await hashPassword(code);
+        await sendMail(user.email, `${code} is your password reset code`, `Hello ${user.name},\n\nYour ${brand()} password reset code is ${code}. It works for 15 minutes and only once.\n\nIf you did not ask for this, ignore this email. Your password has not changed. Never share this code with anyone.`);
+        user.reset = { ...hashed, expiresAt: Date.now() + MIN15, tries: 0 };
         delete user.resetRequestedAt;
       } catch (error) { console.error('Reset email not sent:', error.message); } // the super admin still sees the request
     }
     save();
   }
+  await even;
   res.json({ ok: true, mail: mailReady() });
 }));
+
+// Tells the owner of the login that the password changed, in case it was not them.
+async function tellPasswordChanged(user) {
+  if (!mailReady() || !user.email) return;
+  await sendMail(user.email, 'Your password was changed', `Hello ${user.name},\n\nThe password of your ${brand()} login was changed just now, and other devices were signed out.\n\nIf this was not you, use Forgot password on the sign-in page at once and tell the hotel.`).catch((error) => console.error('Notice email not sent:', error.message));
+}
 
 // Step 2: the code and the new password together.
 app.post('/api/auth/reset', route(async (req, res) => {
@@ -243,12 +265,15 @@ app.post('/api/auth/reset', route(async (req, res) => {
   endSessionsFor(user.id);
   audit(user, 'Password reset with a code', user.mobile, user.hotelId);
   save();
+  await tellPasswordChanged(user);
   res.json({ ok: true });
 }));
 
 const anyone = [forPasswordChange, requireAuth()];
 app.get('/api/auth/me', anyone, (req, res) => res.json({ user: publicUser(req.user) }));
 app.post('/api/auth/logout', anyone, (req, res) => { delete db.sessions[req.sessionKey]; save(); res.json({ ok: true }); });
+// Signs out every other phone and computer, keeping this one.
+app.post('/api/auth/logout-others', anyone, (req, res) => { endSessionsFor(req.user.id, req.sessionKey); save(); res.json({ ok: true }); });
 app.post('/api/auth/change-password', anyone, route(async (req, res) => {
   const { currentPassword, newPassword } = req.body || {};
   const { user } = req;
@@ -261,6 +286,7 @@ app.post('/api/auth/change-password', anyone, route(async (req, res) => {
   endSessionsFor(user.id, req.sessionKey);
   audit(user, 'Password changed', user.mobile, user.hotelId);
   save();
+  await tellPasswordChanged(user);
   res.json({ user: publicUser(user) });
 }));
 
@@ -296,7 +322,8 @@ app.get('/api/coupons', customer, (req, res) => {
   res.json(db.coupons.filter((c) => c.active !== false && !(c.expiresOn && c.expiresOn < today)).map((c) => findCouponFor(c.code, req.user.id)));
 });
 
-const orderView = ({ requestId: _r, payments: _p, ...o }) => ({ ...o, hotelName: findHotel(o.hotelId)?.name, hotelPhone: findHotel(o.hotelId)?.phone });
+const paidBy = (o) => (o.payments || []).map(({ mode, amount }) => ({ mode, amount }));
+const orderView = ({ requestId: _r, payments: _p, ...o }) => ({ ...o, paid: paidBy({ payments: _p }), due: round2(o.total - (_p || []).reduce((sum, p) => sum + p.amount, 0)), hotelName: findHotel(o.hotelId)?.name, hotelPhone: findHotel(o.hotelId)?.phone });
 const recentOrders = limiter('orders', 20, 10 * 60 * 1000);
 
 app.post('/api/orders', customer, route((req, res) => {
@@ -329,19 +356,36 @@ app.post('/api/orders', customer, route((req, res) => {
   const bill = computeBill({ subtotal, hotel, coupon, isDelivery: body.type === 'Delivery' });
   // If a price changed while the cart was open, say so instead of charging a different total.
   if (Number(body.expectedTotal) !== bill.total) fail(409, `The total is now ₹${bill.total}. Check your cart and place the order again.`, { code: 'total-changed' });
+  // Wallet first, then online; anything left is paid on delivery or at the counter.
+  expireOld(req.user.id);
+  const wallet = body.useWallet === true ? Math.min(balanceOf(req.user.id).total, bill.total) : 0;
+  if (wallet && !hotel.acceptsWallet) fail(400, `${hotel.name} does not take wallet money`);
+  if (body.useWallet === true && round2(body.expectedWallet) !== wallet) fail(409, `Your wallet now covers ₹${wallet}. Check your cart and place the order again.`, { code: 'total-changed' });
+  const rest = round2(bill.total - wallet);
+  let payment = null;
+  if (body.payBy === 'Online' && rest > 0) {
+    payment = findRecord(body.paymentId);
+    if (payment?.rec !== 'payment' || payment.userId !== req.user.id || payment.purpose !== 'order' || payment.status !== 'paid') fail(402, 'The online payment is not complete');
+    if (payment.amount !== rest) fail(409, `You paid ₹${payment.amount}, but ₹${rest} is due now.`, { code: 'total-changed' });
+  }
   const now = new Date();
   const order = {
     id: newId('o'), requestId: body.requestId, channel: 'online', hotelId: hotel.id, type: body.type, status: 'Placed',
     items, userId: req.user.id, customer: req.user.name, mobile: req.user.mobile,
     ...(body.type === 'Delivery' ? { address } : {}), ...(scheduledFor ? { scheduledFor } : {}),
     requests: Array.isArray(body.requests) ? [...new Set(body.requests.map((r) => cleanText(r, 40)).filter(Boolean))].slice(0, 12) : [],
-    note: cleanText(body.note, 300), payBy: body.payBy === 'UPI' ? 'UPI' : 'Cash',
+    note: cleanText(body.note, 300), payBy: ['UPI', 'Online'].includes(body.payBy) ? body.payBy : 'Cash',
     subtotal: bill.subtotal, discount: bill.discount, delivery: bill.delivery, ...(bill.coupon ? { coupon: bill.coupon } : {}),
     gstRate: bill.gstRate, taxable: bill.taxable, cgst: bill.cgst, sgst: bill.sgst, tax: bill.tax, roundOff: bill.roundOff, total: bill.total,
     payments: [], timeline: [{ status: 'Placed', at: now.toISOString(), by: 'Customer' }], createdAt: now.toISOString(), date: istDate(now),
   };
   giveTokenNumber(order);
   moveStock(items, -1);
+  if (wallet) payFromWallet(order, wallet);
+  if (payment) {
+    order.payments.push({ mode: 'Online', amount: payment.amount, paymentId: payment.id, at: now.toISOString() });
+    payment.status = 'used'; payment.orderId = order.id; saveRecord(payment);
+  }
   saveOrder(order);
   save();
   return res.status(201).json(orderView(order));
@@ -349,24 +393,132 @@ app.post('/api/orders', customer, route((req, res) => {
 const mine = (req) => { const o = findOrder(req.params.id); return o && o.userId === req.user.id ? o : fail(404, 'Order not found'); };
 app.get('/api/orders', customer, (req, res) => res.json(orders.filter((o) => o.userId === req.user.id).slice(-50).reverse().map(orderView)));
 app.get('/api/orders/:id', customer, route((req, res) => res.json(orderView(mine(req)))));
-app.post('/api/orders/:id/cancel', customer, route((req, res) => {
+app.post('/api/orders/:id/cancel', customer, route(async (req, res) => {
   const order = mine(req);
   if (order.status !== 'Placed') fail(409, 'The hotel has already accepted this order. Call the hotel to cancel it.');
-  cancelOrder(order, req.user, cleanText(req.body?.reason, 100) || 'Cancelled by customer');
+  await cancelOrder(order, req.user, cleanText(req.body?.reason, 100) || 'Cancelled by customer', req.body?.refundTo === 'source' ? 'source' : 'wallet');
   save();
+  res.json(orderView(order));
+}));
+app.post('/api/orders/:id/refund-to-source', customer, route(async (req, res) => {
+  const order = mine(req);
+  await moveRefundToSource(order);
+  saveOrder(order); save();
   res.json(orderView(order));
 }));
 app.post('/api/orders/:id/rate', customer, route((req, res) => {
   const order = mine(req);
   if (!['Delivered', 'Picked up'].includes(order.status)) fail(409, 'You can rate an order after you receive it');
-  const stars = Number(req.body?.stars);
-  if (!Number.isInteger(stars) || stars < 1 || stars > 5) fail(400, 'Choose 1 to 5 stars');
-  order.rating = { stars, comment: cleanText(req.body.comment, 300), at: new Date().toISOString() };
+  const star = (value) => { const n = Number(value); if (!Number.isInteger(n) || n < 1 || n > 5) fail(400, 'Choose 1 to 5 stars'); return n; };
+  const stars = star(req.body?.stars);
+  if (order.rating && Date.now() - Date.parse(order.rating.at) > 7 * 86400000) fail(409, 'A rating can be changed for 7 days');
+  const asked = Array.isArray(req.body.items) ? req.body.items.slice(0, 100) : [];
+  const names = new Map(order.items.map((i) => [i.id, i.name]));
+  const items = [...new Map(asked.filter((i) => names.has(i?.id)).map((i) => [i.id, { id: i.id, name: names.get(i.id), stars: star(i.stars) }])).values()];
+  order.rating = { stars, comment: cleanText(req.body.comment, 300), items, at: order.rating?.at || new Date().toISOString() };
   saveOrder(order);
+  const score = (thing, list) => { thing.ratingCount = list.length; thing.rating = list.length ? Math.round((list.reduce((sum, n) => sum + n, 0) / list.length) * 10) / 10 : null; };
   const rated = orders.filter((o) => o.hotelId === order.hotelId && o.rating);
-  findHotel(order.hotelId).rating = Math.round((rated.reduce((s, o) => s + o.rating.stars, 0) / rated.length) * 10) / 10;
+  score(findHotel(order.hotelId), rated.map((o) => o.rating.stars));
+  for (const id of names.keys()) {
+    const food = db.foods.find((f) => f.id === id);
+    if (food) score(food, rated.flatMap((o) => (o.rating.items || []).filter((i) => i.id === id).map((i) => i.stars)));
+  }
   save();
   res.json(orderView(order));
+}));
+
+// ---------- wallet and online payments ----------
+app.get('/api/wallet', customer, route((req, res) => {
+  expireOld(req.user.id);
+  // Paid online for an order that was never placed (the page was closed): it becomes wallet money.
+  for (const p of ledger.filter((r) => r.rec === 'payment' && r.userId === req.user.id && r.status === 'paid' && Date.parse(r.paidAt) < Date.now() - MIN15)) keepPayment(p);
+  res.json({ ...walletView(req.user.id), onlinePayment: gatewayReady() });
+}));
+
+const payStarts = limiter('pay', 20, HOUR);
+// Step 1 of an online payment. The amount is fixed here on the server, not in the browser.
+app.post('/api/payments', customer, route(async (req, res) => {
+  const { purpose } = req.body || {};
+  if (!gatewayReady()) fail(409, 'Online payment is not switched on yet');
+  if (!['topup', 'order'].includes(purpose)) fail(400, 'Choose what to pay for');
+  const amount = purpose === 'topup' ? checkTopup(req.user.id, req.body.amount) : round2(req.body.amount);
+  if (!(amount >= 1 && amount <= 100000)) fail(400, 'Check the amount');
+  if (!payStarts.allow(req.user.id)) fail(429, 'Too many payments started. Wait a few minutes.');
+  const id = newId('p');
+  let gateway;
+  try { gateway = await startPayment(amount, id); } catch (error) { console.error('Payment not started:', error.message); fail(502, 'The payment service did not answer. Nothing was charged. Try again.'); }
+  saveRecord({ id, rec: 'payment', userId: req.user.id, purpose, amount, hotelId: findHotel(req.body.hotelId)?.id || db.restaurants[0].id, status: 'created', gatewayOrderId: gateway.id, createdAt: new Date().toISOString() });
+  save();
+  res.status(201).json({ id, amount, key: gatewayKey(), gatewayOrderId: gateway.id, name: brand() });
+}));
+// The money has reached us. Runs once per payment, whichever of the browser or the webhook is first.
+function settle(payment, gatewayPaymentId) {
+  if (payment.status !== 'created') return;
+  payment.status = 'paid'; payment.gatewayPaymentId = gatewayPaymentId; payment.paidAt = new Date().toISOString();
+  if (payment.purpose === 'topup') { payment.bonus = addTopup(payment.userId, payment.amount, { mode: 'Online', hotelId: payment.hotelId, paymentId: payment.id }).bonus; payment.status = 'used'; }
+  saveRecord(payment);
+}
+const myPayment = (req) => { const p = findRecord(req.params.id); return p?.rec === 'payment' && p.userId === req.user.id ? p : fail(404, 'Payment not found'); };
+app.post('/api/payments/:id/confirm', customer, route(async (req, res) => {
+  const payment = myPayment(req);
+  const { gatewayPaymentId, signature } = req.body || {};
+  if (payment.status === 'created') {
+    if (typeof gatewayPaymentId !== 'string' || !signatureOk(payment.gatewayOrderId, gatewayPaymentId, String(signature))) fail(400, 'This payment could not be checked. If money was taken, it will show in your wallet shortly.');
+    let ok = false;
+    try { ok = await capturedPayment(gatewayPaymentId, payment.gatewayOrderId, payment.amount); } catch (error) { console.error('Payment not checked:', error.message); fail(502, 'The payment service did not answer. If money was taken, it will show in your wallet shortly.'); }
+    if (!ok) fail(402, 'The payment is not complete');
+    settle(payment, gatewayPaymentId);
+    save();
+  }
+  res.json({ id: payment.id, status: payment.status, amount: payment.amount, bonus: payment.bonus || 0 });
+}));
+function keepPayment(payment) {
+  credit(payment.userId, { type: 'refund', amount: payment.amount, hotelId: payment.hotelId, paymentId: payment.id, note: 'Paid online, order not placed' });
+  payment.status = 'used'; saveRecord(payment);
+}
+// Paid online, but the order could not be placed (sold out, hotel closed): keep the money safe.
+app.post('/api/payments/:id/keep', customer, route((req, res) => {
+  const payment = myPayment(req);
+  if (payment.purpose !== 'order' || payment.status !== 'paid') fail(409, 'This payment has already been used');
+  keepPayment(payment); save();
+  res.json({ ok: true });
+}));
+// Razorpay calls this itself, so a payment counts even if the phone was closed half-way.
+app.post('/api/payments/webhook', route((req, res) => {
+  if (!webhookOk(req.rawBody, req.get('x-razorpay-signature'))) fail(400, 'Signature does not match');
+  const paid = req.body?.event === 'payment.captured' && req.body.payload?.payment?.entity;
+  const payment = paid && ledger.find((r) => r.rec === 'payment' && r.gatewayOrderId === paid.order_id);
+  if (payment && paid.amount === Math.round(payment.amount * 100)) { settle(payment, paid.id); save(); }
+  res.json({ ok: true });
+}));
+
+// Without online payment: the customer pays by UPI or cash, and the hotel confirms it arrived.
+const topupAsks = limiter('topup', 5, HOUR);
+app.post('/api/wallet/topups', customer, route((req, res) => {
+  const { method, utr, requestId } = req.body || {};
+  const amount = checkTopup(req.user.id, req.body?.amount);
+  if (!['UPI', 'Cash'].includes(method)) fail(400, 'Choose UPI or cash');
+  const hotel = findHotel(req.body.hotelId) || db.restaurants[0];
+  if (!hotel.acceptsWallet) fail(400, `${hotel.name} does not use the wallet`);
+  const reference = String(utr ?? '').trim();
+  if (method === 'UPI') {
+    const problem = validateUtr(reference);
+    if (problem) badFields({ utr: problem });
+    if (topupsOf((t) => t.utr === reference && t.status !== 'rejected').length) badFields({ utr: 'This UPI reference has already been used' }, 409);
+  }
+  if (requestId && topupsOf((t) => t.requestId === requestId && t.userId === req.user.id).length) return res.json({ ok: true });
+  if (topupsOf((t) => t.userId === req.user.id && t.status === 'pending').length >= 3) fail(409, 'You have 3 requests waiting. The hotel will confirm them first.');
+  if (!topupAsks.allow(req.user.id)) fail(429, 'Too many requests. Wait a while and try again.');
+  saveRecord({ id: newId('t'), rec: 'topup', requestId: cleanText(requestId, 64), userId: req.user.id, hotelId: hotel.id, amount, method, ...(method === 'UPI' ? { utr: reference } : {}), status: 'pending', createdAt: new Date().toISOString() });
+  save();
+  return res.status(201).json({ ok: true });
+}));
+app.post('/api/wallet/topups/:id/withdraw', customer, route((req, res) => {
+  const topup = findRecord(req.params.id);
+  if (topup?.rec !== 'topup' || topup.userId !== req.user.id || topup.status !== 'pending') fail(404, 'Request not found');
+  Object.assign(topup, { status: 'withdrawn' }); saveRecord(topup); save();
+  res.json({ ok: true });
 }));
 
 // ---------- location ----------

@@ -4,6 +4,8 @@ import { Dialog, Empty, Field, Notice, dayTime, lineDetail, money, time, useLoad
 import { ONLINE_STEPS } from '../../../shared/pricing.js';
 import { printBill, printKitchen } from './print.js';
 
+const paidOf = (o) => Math.round((o.payments || []).reduce((s, p) => s + p.amount, 0) * 100) / 100;
+const dueOf = (o) => Math.round((o.total - paidOf(o)) * 100) / 100;
 const actions = { Accepted: 'Accept', Preparing: 'Start preparing', 'Out for delivery': 'Send for delivery', 'Ready for pickup': 'Mark ready', Delivered: 'Delivered', 'Picked up': 'Picked up' };
 
 export default function OnlineOrders({ call, hotel, refresh, toast }) {
@@ -31,20 +33,22 @@ export default function OnlineOrders({ call, hotel, refresh, toast }) {
           <ul>{o.items.map((i, n) => <li key={n}><b>{i.qty}</b> <span>{i.name}{lineDetail(i) && <small>{lineDetail(i)}</small>}</span></li>)}</ul>
           {(o.requests.length > 0 || o.note) && <p className="request">{[...o.requests, o.note].filter(Boolean).join(', ')}</p>}
           {o.address && <p className="addr">{o.address}</p>}
-          <p className="meta"><a href={`tel:${o.mobile}`}><Phone size={14} /> {o.mobile}</a><span>Will pay by {o.payBy === 'UPI' ? 'UPI' : 'cash'}</span></p>
+          <p className="meta"><a href={`tel:${o.mobile}`}><Phone size={14} /> {o.mobile}</a>{paidOf(o) > 0 && <span className="paid-note">Paid {money(paidOf(o))}</span>}<span>{dueOf(o) > 0 ? `Collect ${money(dueOf(o))} by ${o.payBy === 'UPI' ? 'UPI' : 'cash'}` : 'Nothing to collect'}</span></p>
           {o.status === 'Placed' && <label className="eta">Ready in <input type="number" min="5" max="240" value={eta[o.id] ?? hotel.prepMinutes} onChange={(e) => setEta({ ...eta, [o.id]: e.target.value })} /> minutes</label>}
-          <div className="row"><button className="btn" disabled={busy === o.id} onClick={() => (['Delivered', 'Picked up'].includes(next(o)) ? setCollecting(o) : move(o, next(o), { etaMinutes: eta[o.id] ?? hotel.prepMinutes }))}>{actions[next(o)]}</button><button className="btn ghost" onClick={() => printKitchen(o)}><Printer size={15} /> Kitchen slip</button></div>
+          <div className="row"><button className="btn" disabled={busy === o.id} onClick={() => (['Delivered', 'Picked up'].includes(next(o)) && dueOf(o) > 0 ? setCollecting(o) : move(o, next(o), { etaMinutes: eta[o.id] ?? hotel.prepMinutes }))}>{actions[next(o)]}</button><button className="btn ghost" onClick={() => printKitchen(o)}><Printer size={15} /> Kitchen slip</button></div>
           <div className="row small"><button className="text" onClick={() => printBill(o, hotel)}>Print bill</button><button className="text danger" onClick={() => setRejecting(o)}>{o.status === 'Placed' ? 'Reject' : 'Cancel order'}</button></div>
         </article>)}
         {!mine.length && <p className="lane-empty">{title === 'New' ? 'New orders ring and appear here.' : 'None'}</p>}</section>; })}</div>
       {list.data?.done.length > 0 && <details className="finished"><summary>Finished in the last 24 hours ({list.data.done.length})</summary><table className="table"><thead><tr><th>Token</th><th>Customer</th><th>Status</th><th>Rating</th><th className="n">Total</th></tr></thead><tbody>{list.data.done.map((o) => <tr key={o.id}><td>{o.token}</td><td>{o.customer}</td><td>{o.status}{o.cancelReason && <small>{o.cancelReason}</small>}</td><td>{o.rating ? `${o.rating.stars} of 5${o.rating.comment ? `: ${o.rating.comment}` : ''}` : ''}</td><td className="n">{money(o.total)}</td></tr>)}</tbody></table></details>}
-      {rejecting && <ReasonDialog title={`Cancel token ${rejecting.token}?`} options={['An item is sold out', 'Too busy right now', 'Address is too far', 'Customer asked to cancel']} text="The customer sees this reason. Counted items go back into stock." action="Cancel order" busy={Boolean(busy)} onClose={() => setRejecting(null)} onSave={(reason) => move(rejecting, 'Cancelled', { reason })} />}
-      {collecting && <Dialog title={`Collect ${money(collecting.total)}`} onClose={() => setCollecting(null)}><p>How did {collecting.customer} pay?</p><div className="row">{['Cash', 'UPI', 'Card'].map((mode) => <button key={mode} className="btn" disabled={Boolean(busy)} onClick={() => move(collecting, next(collecting), { payments: [{ mode, amount: collecting.total }] })}>{mode}</button>)}</div></Dialog>}
+      {rejecting && <ReasonDialog title={`Cancel token ${rejecting.token}?`} options={['An item is sold out', 'Too busy right now', 'Address is too far', 'Customer asked to cancel']} text={`The customer sees this reason. Counted items go back into stock.${paidOf(rejecting) ? ` ${money(paidOf(rejecting))} goes back to the customer.` : ''}`} refund={rejecting.payments?.some((p) => p.mode === 'Online') ? [['wallet', 'Wallet, now (customer can still move it to the bank)'], ['source', 'Card or UPI it came from, 5 to 7 days']] : null} action="Cancel order" busy={Boolean(busy)} onClose={() => setRejecting(null)} onSave={(reason, refundTo) => move(rejecting, 'Cancelled', { reason, refundTo })} />}
+      {collecting && <Dialog title={`Collect ${money(dueOf(collecting))}`} onClose={() => setCollecting(null)}><p>How did {collecting.customer} pay?</p><div className="row">{['Cash', 'UPI', 'Card'].map((mode) => <button key={mode} className="btn" disabled={Boolean(busy)} onClick={() => move(collecting, next(collecting), { payments: [{ mode, amount: dueOf(collecting) }] })}>{mode}</button>)}</div></Dialog>}
     </>
   );
 }
 
-export function ReasonDialog({ title, text, options, action, busy, onClose, onSave }) {
+// refund: choices of where the money goes, as [value, label], when there is a choice.
+export function ReasonDialog({ title, text, options, action, busy, refund, onClose, onSave }) {
+  const [to, setTo] = useState(refund?.[0][0]);
   const [reason, setReason] = useState('');
-  return <Dialog title={title} onClose={onClose}><form onSubmit={(e) => { e.preventDefault(); onSave(reason); }}><p>{text}</p><div className="chips">{options.map((r) => <button type="button" key={r} aria-pressed={reason === r} onClick={() => setReason(r)}>{r}</button>)}</div><Field label="Reason"><input value={reason} minLength={3} maxLength={200} required onChange={(e) => setReason(e.target.value)} /></Field><button className="btn danger full" disabled={busy || reason.trim().length < 3}>{action}</button></form></Dialog>;
+  return <Dialog title={title} onClose={onClose}><form onSubmit={(e) => { e.preventDefault(); onSave(reason, to); }}><p>{text}</p><div className="chips">{options.map((r) => <button type="button" key={r} aria-pressed={reason === r} onClick={() => setReason(r)}>{r}</button>)}</div><Field label="Reason"><input value={reason} minLength={3} maxLength={200} required onChange={(e) => setReason(e.target.value)} /></Field>{refund && <fieldset><legend>Refund to</legend>{refund.map(([k, l]) => <label className="tick" key={k}><input type="radio" name="refund" checked={to === k} onChange={() => setTo(k)} /> {l}</label>)}</fieldset>}<button className="btn danger full" disabled={busy || reason.trim().length < 3}>{action}</button></form></Dialog>;
 }

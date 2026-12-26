@@ -12,9 +12,9 @@ export default function Bills({ call, hotel, refresh, toast }) {
   const [cancelling, setCancelling] = useState(false);
   const [busy, setBusy] = useState(false);
   const list = useLoad(() => call(`/bills?from=${range.from}&to=${range.to}&q=${encodeURIComponent(q)}`), [call, range, q], 30000);
-  async function cancel(reason) {
+  async function cancel(reason, refundTo) {
     setBusy(true);
-    try { setOpen(await call(`/bills/${open.id}/cancel`, { body: { reason } })); setCancelling(false); toast.show('Bill cancelled'); list.reload(); refresh(); } catch (e) { toast.fail(e); } finally { setBusy(false); }
+    try { setOpen(await call(`/bills/${open.id}/cancel`, { body: { reason, refundTo } })); setCancelling(false); toast.show('Bill cancelled'); list.reload(); refresh(); } catch (e) { toast.fail(e); } finally { setBusy(false); }
   }
   const share = (o) => `https://wa.me/91${o.mobile}?text=${encodeURIComponent(`${hotel.name}\nBill ${o.billNo}\n${o.items.map((i) => `${i.qty} x ${i.name}  ₹${i.price * i.qty}`).join('\n')}\nTotal ₹${o.total}\n${hotel.billFooter}`)}`;
   return (
@@ -33,7 +33,7 @@ export default function Bills({ call, hotel, refresh, toast }) {
         <div className="row"><button className="btn ghost" onClick={() => printBill(open, hotel)}><Printer size={16} /> Bill</button><button className="btn ghost" onClick={() => printKitchen(open)}><Printer size={16} /> Kitchen slip</button>{open.mobile && open.billNo && <a className="btn ghost" href={share(open)} target="_blank" rel="noreferrer"><MessageCircle size={16} /> WhatsApp</a>}</div>
         {open.channel === 'counter' && !open.voided && <button className="text danger" onClick={() => setCancelling(true)}>Cancel this bill</button>}
       </Dialog>}
-      {cancelling && <ReasonDialog title={`Cancel ${open.billNo}?`} options={['Wrong items', 'Wrong table', 'Customer left', 'Billed twice']} text="The bill stays in the records marked as cancelled. Cash paid goes out of the drawer as a refund, and counted items go back into stock." action="Cancel bill" busy={busy} onClose={() => setCancelling(false)} onSave={cancel} />}
+      {cancelling && <ReasonDialog title={`Cancel ${open.billNo}?`} options={['Wrong items', 'Wrong table', 'Customer left', 'Billed twice']} text="The bill stays in the records marked as cancelled. Counted items go back into stock. If you give cash back, it goes out of the drawer as a refund." action="Cancel bill" busy={busy} refund={open.mobile && hotel.acceptsWallet ? [['source', 'The way it was paid (cash from the drawer, UPI or card)'], ['wallet', 'Customer’s wallet']] : null} onClose={() => setCancelling(false)} onSave={cancel} />}
     </>
   );
 }

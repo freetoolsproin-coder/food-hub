@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Clock, Heart, Minus, Plus, Search, Star, Truck, X } from 'lucide-react';
 import SafeImage from '../SafeImage.jsx';
-import { Empty, VegMark, go, greeting, money } from '../ui.jsx';
+import { Empty, VegMark, go, greeting, link, money, plural } from '../ui.jsx';
 import { hotelStatus } from '../../../shared/pricing.js';
 
 const small = (url, w) => (url || '').replace('w=800', `w=${w}`);
@@ -46,7 +46,7 @@ function Hero({ hotel, hotels, foods, user, q, setQ, qty, change, lines, onHotel
           <form role="search" onSubmit={(e) => { e.preventDefault(); toMenu(); box.current.blur(); }}><Search size={22} /><input ref={box} type="search" value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }} placeholder="Search dosa, idly, meals…" aria-label="Search the menu" />{q && <button type="button" className="icon" aria-label="Clear search" onClick={() => { setQ(''); box.current.focus(); }}><X size={19} /></button>}<button className="btn">Search</button></form>
           {open && word && <ul className="hits">{hits.map((f) => <li key={f.id}><button className="hit" onClick={() => go(`dish/${f.id}`)}><SafeImage src={small(f.image, 120)} name={f.name} /><span><b>{f.name}</b><small>{f.category}, {money(f.price)}</small></span></button><AddButton food={f} n={qty(f.id)} change={change} lines={lines} /></li>)}{!hits.length && <li className="none">Nothing matches “{q.trim()}”. Try dosa, idly or rice.</li>}</ul>}
         </div>
-        <ul className="facts"><li><Clock size={18} /> {hotel.prepMinutes} to {hotel.prepMinutes + 10} min</li><li><Truck size={18} /> {hotel.fee ? `${money(hotel.fee)} delivery` : 'Free delivery'}</li>{foods.length > 0 && foods.every((f) => f.veg) && <li><VegMark /> Pure veg</li>}{hotel.rating && <li><Star size={18} fill="currentColor" /> {hotel.rating} of 5</li>}</ul>
+        <ul className="facts"><li><Clock size={18} /> {hotel.prepMinutes} to {hotel.prepMinutes + 10} min</li><li><Truck size={18} /> {hotel.fee ? `${money(hotel.fee)} delivery` : 'Free delivery'}</li>{foods.length > 0 && foods.every((f) => f.veg) && <li><VegMark /> Pure veg</li>}{hotel.rating && <li><Star size={18} fill="currentColor" /> {hotel.rating} of 5{hotel.ratingCount > 0 && ` (${plural(hotel.ratingCount, 'rating')})`}</li>}</ul>
         {!status.open && <p className="closed">{status.reason}.{!status.paused && ' You can still order for later.'}</p>}
         {hotels.length > 1 && <label className="branch">Branch <select value={hotel.id} onChange={(e) => onHotel(e.target.value)}>{hotels.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}</select></label>}
       </div>
@@ -59,7 +59,9 @@ function Hero({ hotel, hotels, foods, user, q, setQ, qty, change, lines, onHotel
   );
 }
 
-export default function Home({ hotel, hotels, foods, lines, change, favourite, favourites, onHotel, user }) {
+export default function Home({ hotel, hotels, foods, lines, change, favourite, favourites, onHotel, user, options }) {
+  const w = options?.wallet;
+  const best = w?.enabled && hotel.acceptsWallet && (w.firstBonus ? [w.firstAmount, w.firstBonus, 'on your first top-up'] : w.tiers[0] && [w.tiers[0].amount, w.tiers[0].bonus, 'in your wallet']);
   const [q, setQ] = useState('');
   const [onlyFav, setOnlyFav] = useState(false);
   const [here, setHere] = useState('');
@@ -85,6 +87,7 @@ export default function Home({ hotel, hotels, foods, lines, change, favourite, f
   return (
     <main className="home">
       <Hero {...{ hotel, hotels, foods, user, q, setQ, qty, change, lines, onHotel }} status={hotelStatus(hotel)} />
+      {best && <a className="offer-strip" href={link('wallet')}><span><b>Pay {money(best[0])}, get {money(best[0] + best[1])} {best[2]}</b>{w.cashbackPercent > 0 && `Plus ${w.cashbackPercent}% cashback when you pay from the wallet`}</span><span>Open wallet</span></a>}
       <div className="cats" id="menu"><nav ref={chips} aria-label="Menu sections">{favourites.length > 0 && <button className="cat fav-cat" aria-pressed={onlyFav} onClick={() => setOnlyFav(!onlyFav)}><i><Heart size={22} fill={onlyFav ? 'currentColor' : 'none'} /></i>Favourites</button>}{sections.map(([c]) => <button className="cat" key={c} aria-current={here === c} onClick={() => document.getElementById(`s-${c}`)?.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth' })}><i><SafeImage src={small(cover(c), 160)} name={c} /></i>{c}</button>)}</nav></div>
       <div className="menu">{sections.map(([c, items]) => (
         <section key={c} id={`s-${c}`} className="menu-section" data-category={c}>
@@ -92,7 +95,7 @@ export default function Home({ hotel, hotels, foods, lines, change, favourite, f
           <ul>{items.map((f) => { const n = qty(f.id); const fav = favourites.includes(f.id); return (
             <li key={f.id} className={`dish${n ? ' in' : ''}${f.soldOut ? ' out' : ''}`}>
               {f.image && uses.get(f.image) === 1 && <button className="own" onClick={() => go(`dish/${f.id}`)} tabIndex={-1} aria-hidden="true"><SafeImage src={small(f.image, 200)} name={f.name} loading="lazy" /></button>}
-              <div className="dish-text"><button className="dish-name" onClick={() => go(`dish/${f.id}`)}>{!f.veg && <VegMark veg={false} />}{f.name}</button><small>{f.tag ? `${f.tag}. ` : ''}{f.description}</small>{f.left && <small className="short">Only {f.left} left</small>}</div>
+              <div className="dish-text"><button className="dish-name" onClick={() => go(`dish/${f.id}`)}>{!f.veg && <VegMark veg={false} />}{f.name}</button><small>{f.tag ? `${f.tag}. ` : ''}{f.description}</small>{f.ratingCount > 0 && <span className="rated"><Star size={14} fill="currentColor" /> {f.rating} <small>({f.ratingCount})</small></span>}{f.left && <small className="short">Only {f.left} left</small>}</div>
               <button className="icon heart" aria-label={`${fav ? 'Remove from' : 'Add to'} favourites: ${f.name}`} aria-pressed={fav} onClick={() => favourite(f.id)}><Heart size={19} fill={fav ? 'currentColor' : 'none'} /></button>
               <div className="dish-buy2"><b>{money(f.price)}</b><AddButton food={f} n={n} change={change} lines={lines} /></div>
             </li>); })}</ul>

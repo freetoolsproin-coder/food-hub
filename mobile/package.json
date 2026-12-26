@@ -1,19 +1,27 @@
 {
-  "name": "foodhub-mobile",
-  "version": "1.0.0",
+  "name": "maha-lakshmi-customer-app",
+  "version": "1.1.0",
   "private": true,
-  "main": "node_modules/expo/AppEntry.js",
+  "main": "index.js",
   "scripts": {
-    "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios"
+    "shared": "node copy-shared.js",
+    "start": "npm run shared && expo start",
+    "android": "npm run shared && expo run:android",
+    "build:apk": "npm run shared && npx eas-cli@latest build -p android --profile apk",
+    "build:store": "npm run shared && npx eas-cli@latest build -p android --profile store"
   },
   "dependencies": {
-    "expo": "~52.0.0",
-    "expo-asset": "~11.0.5",
-    "expo-font": "~13.0.4",
-    "expo-status-bar": "~2.0.1",
-    "react": "18.3.1",
-    "react-native": "0.76.5"
+    "@expo/vector-icons": "^15.0.2",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "expo": "~58.1.5",
+    "expo-constants": "~58.0.16",
+    "expo-font": "~58.0.12",
+    "expo-secure-store": "~58.0.4",
+    "expo-splash-screen": "~58.0.16",
+    "expo-status-bar": "~58.0.6",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-webview": "14.0.1"
   }
 }

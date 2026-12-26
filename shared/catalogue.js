@@ -1,4 +1,4 @@
-// Menu of Mahalaxmi Tiffin Centre (pure veg), copied from the printed menu card.
+// Menu of Shree Maha Lakshmi Tiffin Center (pure veg), copied from the printed menu card.
 // Prices are in rupees. Photos are representative stock photos: replace them from the
 // admin panel with real photos of each dish.
 // The 52 dishes in `menu` are the printed menu card. The dishes in `added` are common
@@ -27,7 +27,7 @@ const wrongPhotos = ['1633945274405-b6c8069047b0', '1512058564366-18510be2db19',
 export const isWrongPhoto = (food) => wrongPhotos.some((id) => food.image?.includes(id)) || (food.image?.includes('1601050690597-df0568f70950') && !/samosa/i.test(food.name));
 
 export const restaurants = [
-  { id: 'mahalaxmi', name: 'Mahalaxmi Tiffin Centre', cuisine: 'South Indian · Tiffins · Meals · Pure Veg', rating: null, time: '20–30 min', fee: 25, offer: 'Branches: Aghapura · High Court · Budwel', image: IMG.idliVada },
+  { id: 'mahalaxmi', name: 'Shree Maha Lakshmi Tiffin Center', cuisine: 'South Indian · Tiffins · Meals · Pure Veg', rating: null, time: '20–30 min', fee: 25, offer: 'Branches: Aghapura · High Court · Budwel', image: IMG.idliVada },
 ];
 
 const BATTER = 'Rice & urad dal batter';

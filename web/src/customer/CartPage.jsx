@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Minus, Plus, TicketPercent } from 'lucide-react';
 import { requestId } from '../auth.js';
+import { payOnline } from '../pay.js';
+import { cashbackFor } from '../../../shared/wallet.js';
 import { getCurrentLocation } from '../location.js';
 import { Empty, Field, Notice, go, lineDetail, money, plural, useLoad } from '../ui.jsx';
 import { SPECIAL_REQUESTS, addDays, checkCoupon, clock12, computeBill, fromIst, hotelStatus, istClock, istDate } from '../../../shared/pricing.js';
@@ -15,9 +17,11 @@ function slots(hotel) {
   return list;
 }
 
-export default function CartPage({ session, cart, setCart, lines, subtotal, change, hotel, toast, onPlaced, onMenuChanged }) {
+export default function CartPage({ session, cart, setCart, lines, subtotal, change, hotel, toast, options, onPlaced, onMenuChanged }) {
   const { user, call } = session;
   const coupons = useLoad(() => (user ? call('/coupons') : Promise.resolve([])), [user?.id]);
+  const wallet = useLoad(() => (user ? call('/wallet') : Promise.resolve(null)), [user?.id]);
+  const [useWallet, setUseWallet] = useState(true);
   const [type, setType] = useState('Delivery'); const [address, setAddress] = useState(user?.addresses?.[0]?.text || ''); const [keep, setKeep] = useState(true);
   const [when, setWhen] = useState(''); const [payBy, setPayBy] = useState('Cash'); const [code, setCode] = useState('');
   const [couponError, setCouponError] = useState(''); const [errors, setErrors] = useState({}); const [problem, setProblem] = useState(''); const [busy, setBusy] = useState(false);
@@ -27,6 +31,10 @@ export default function CartPage({ session, cart, setCart, lines, subtotal, chan
   const patch = (x) => setCart((c) => ({ ...c, ...x }));
   const coupon = (coupons.data || []).find((c) => c.code === cart.coupon) || null;
   const bill = computeBill({ subtotal, hotel, coupon, isDelivery: type === 'Delivery' });
+  const has = hotel.acceptsWallet ? wallet.data?.total || 0 : 0;
+  const fromWallet = useWallet ? Math.min(has, bill.total) : 0; const rest = Math.round((bill.total - fromWallet) * 100) / 100;
+  const back = fromWallet && options ? cashbackFor(fromWallet, bill.total, options.wallet) : 0;
+  const online = payBy === 'Online' && options?.onlinePayment && rest > 0;
   const status = hotelStatus(hotel); const times = slots(hotel);
   const later = !status.open && !status.paused;
   const slot = when || (later ? times[0]?.value : '') || '';
@@ -48,13 +56,18 @@ export default function CartPage({ session, cart, setCart, lines, subtotal, chan
     setProblem(''); setErrors({});
     if (type === 'Delivery' && address.trim().length < 10) { setErrors({ address: 'Enter the full address: house, street and area' }); return; }
     setBusy(true);
+    let paid = null;
     try {
-      const order = await call('/orders', { body: { requestId: id.current, hotelId: hotel.id, type, address, scheduledFor: slot || undefined, payBy, requests: cart.requests, note: cart.note, couponCode: bill.coupon || undefined, expectedTotal: bill.total, items: lines.map((l) => ({ id: l.food.id, qty: l.qty, addons: l.addons, spice: l.spice, note: l.note })) } });
+      if (online) paid = await payOnline({ call, user, purpose: 'order', amount: rest, hotelId: hotel.id });
+      const order = await call('/orders', { body: { requestId: id.current, hotelId: hotel.id, type, address, scheduledFor: slot || undefined, payBy: online ? 'Online' : payBy === 'Online' ? 'Cash' : payBy, paymentId: paid?.id, useWallet: fromWallet > 0, expectedWallet: fromWallet, requests: cart.requests, note: cart.note, couponCode: bill.coupon || undefined, expectedTotal: bill.total, items: lines.map((l) => ({ id: l.food.id, qty: l.qty, addons: l.addons, spice: l.spice, note: l.note })) } });
       if (type === 'Delivery' && keep && !(user.addresses || []).some((a) => a.text === address.trim())) {
         call('/me', { method: 'PATCH', body: { addresses: [{ label: 'Home', text: address.trim() }, ...(user.addresses || [])].slice(0, 5) } }).then((r) => session.setUser(r.user)).catch(() => {});
       }
       onPlaced(order);
-    } catch (error) { if (error.fields) { setErrors(error.fields); if (error.fields.coupon) setCouponError(error.fields.coupon); } setProblem(error.message); onMenuChanged(); coupons.reload(); setBusy(false); }
+    } catch (error) {
+      // The money was taken but the order was not: it is kept in the wallet, never lost.
+      if (paid) { const kept = await call(`/payments/${paid.id}/keep`, { body: {} }).catch(() => null); setPayBy('Cash'); error.message = `${error.message} ${kept ? `Your ${money(paid.amount)} is safe in your wallet.` : `Your ${money(paid.amount)} will show in your wallet within 15 minutes.`}`; }
+      if (error.fields) { setErrors(error.fields); if (error.fields.coupon) setCouponError(error.fields.coupon); } setProblem(error.message); onMenuChanged(); coupons.reload(); wallet.reload(); id.current = paid ? requestId() : id.current; setBusy(false); }
   }
 
   if (!lines.length) return <div className="cust-page"><h1>Your cart</h1><Empty title="Your cart is empty">Add something from the menu.<br /><button className="btn" onClick={() => go('')}>See the menu</button></Empty></div>;
@@ -73,10 +86,11 @@ export default function CartPage({ session, cart, setCart, lines, subtotal, chan
         <section className="panel2"><h2>How do you want it?</h2><div className="seg" role="group" aria-label="Delivery or pickup">{['Delivery', 'Pickup'].map((t) => <button type="button" key={t} aria-pressed={type === t} onClick={() => setType(t)}>{t}</button>)}</div>
           {type === 'Delivery' ? <>{user?.addresses?.length > 0 && <div className="chips" role="group" aria-label="Saved addresses">{user.addresses.map((a, i) => <button type="button" key={i} aria-pressed={address === a.text} onClick={() => setAddress(a.text)}>{a.label}: {a.text.slice(0, 24)}{a.text.length > 24 ? '…' : ''}</button>)}</div>}<Field label="Delivery address" error={errors.address}><textarea rows={3} maxLength={300} autoComplete="street-address" value={address} onChange={(e) => { setAddress(e.target.value); setErrors({}); }} placeholder="House, street, area, landmark" /></Field><button type="button" className="text" disabled={locating} onClick={locate}>{locating ? 'Finding your location…' : 'Use my location'}</button><label className="tick"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> Save this address</label></> : <p>Collect from {hotel.name}{hotel.address ? `, ${hotel.address}` : ''}.</p>}
           <Field label="When"><select value={slot} onChange={(e) => setWhen(e.target.value)}>{!later && <option value="">As soon as possible ({hotel.prepMinutes} to {hotel.prepMinutes + 10} min)</option>}{times.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></Field>
-          <p className="label">Pay {type === 'Delivery' ? 'on delivery' : 'at the counter'} by</p><div className="seg" role="group" aria-label="Pay by">{['Cash', 'UPI'].map((m) => <button type="button" key={m} aria-pressed={payBy === m} onClick={() => setPayBy(m)}>{m}</button>)}</div></section>
-        <section className="panel2"><div className="sum"><p><span>{plural(lines.reduce((n, l) => n + l.qty, 0), 'item')}</span><b>{money(bill.subtotal)}</b></p>{bill.discount > 0 && <p className="good"><span>Coupon {bill.coupon}</span><b>−{money(bill.discount)}</b></p>}{type === 'Delivery' && <p><span>Delivery</span><b>{bill.delivery ? money(bill.delivery) : 'Free'}</b></p>}{bill.gstRate > 0 && <p><span>GST {bill.gstRate}%{hotel.pricesIncludeGst ? ' (in price)' : ''}</span><b>{money(bill.tax)}</b></p>}{bill.roundOff !== 0 && <p><span>Round off</span><b>{money(bill.roundOff)}</b></p>}<p className="grand"><span>To pay</span><b>{money(bill.total)}</b></p></div>
+          {has > 0 && <label className="use-wallet"><input type="checkbox" checked={useWallet} onChange={(e) => setUseWallet(e.target.checked)} /><span><b>Use wallet money</b><small>You have {money(has)}{back > 0 && `. You get ${money(back)} cashback on this order`}</small></span></label>}
+          {rest > 0 ? <><p className="label">Pay {fromWallet > 0 ? `the other ${money(rest)}` : ''} by</p><div className="chips" role="group" aria-label="Pay by">{[...(options?.onlinePayment ? [['Online', 'Card or UPI now']] : []), ['Cash', `Cash ${type === 'Delivery' ? 'on delivery' : 'at the counter'}`], ['UPI', `UPI ${type === 'Delivery' ? 'on delivery' : 'at the counter'}`]].map(([m, l]) => <button type="button" key={m} aria-pressed={payBy === m} onClick={() => setPayBy(m)}>{l}</button>)}</div></> : <p className="tip">Paid in full from your wallet.</p>}</section>
+        <section className="panel2"><div className="sum"><p><span>{plural(lines.reduce((n, l) => n + l.qty, 0), 'item')}</span><b>{money(bill.subtotal)}</b></p>{bill.discount > 0 && <p className="good"><span>Coupon {bill.coupon}</span><b>−{money(bill.discount)}</b></p>}{type === 'Delivery' && <p><span>Delivery</span><b>{bill.delivery ? money(bill.delivery) : 'Free'}</b></p>}{bill.gstRate > 0 && <p><span>GST {bill.gstRate}%{hotel.pricesIncludeGst ? ' (in price)' : ''}</span><b>{money(bill.tax)}</b></p>}{bill.roundOff !== 0 && <p><span>Round off</span><b>{money(bill.roundOff)}</b></p>}<p className="grand"><span>Total</span><b>{money(bill.total)}</b></p>{fromWallet > 0 && <><p className="good"><span>From wallet</span><b>−{money(fromWallet)}</b></p><p><span>To pay</span><b>{money(rest)}</b></p></>}</div>
           {status.paused && <Notice>{hotel.name} has paused online orders. Try again later.</Notice>}{later && <Notice kind="info">{status.reason}. Your order is for {times.find((t) => t.value === slot)?.label.toLowerCase()}.</Notice>}{short > 0 && <Notice>Add items worth {money(short)} more. The minimum order is {money(hotel.minOrder)}.</Notice>}<Notice>{problem}</Notice>
-          <button className="btn pay full" disabled={busy || status.paused || short > 0 || lines.some((l) => l.food.soldOut)}>{!user ? 'Sign in to order' : busy ? 'Placing order…' : `Place order, ${money(bill.total)}`}</button><p className="tip">You can cancel until the hotel accepts the order.</p></section>
+          <button className="btn pay full" disabled={busy || status.paused || short > 0 || lines.some((l) => l.food.soldOut)}>{!user ? 'Sign in to order' : busy ? 'Placing order…' : online ? `Pay ${money(rest)} and order` : `Place order, ${money(bill.total)}`}</button><p className="tip">You can cancel until the hotel accepts the order.</p></section>
       </aside>
     </form>
   );

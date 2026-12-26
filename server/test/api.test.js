@@ -62,10 +62,10 @@ test('first sign-in must set a new password, and portals are separate', async ()
   t.hotel = h.body.token;
 });
 
-test('sign-up rules: unique mobile and email, 8-12 characters and numbers', async () => {
+test('sign-up rules: unique mobile and email, 8 characters with a letter and a number', async () => {
   const up = (mobile, password, email) => api('POST', '/auth/signup', null, { name: 'Ravi Kumar', mobile, password, email });
   assert.equal((await up('12345', 'tiffin2026')).status, 400);
-  for (const bad of ['', 'abc12', 'abcdefgh', '12345678', 'abcdefgh12345', 'has space1', 'password1', 'ravi2026', 'x501234x']) assert.ok((await up('9876501234', bad)).body.fields?.password, `accepted "${bad}"`);
+  for (const bad of ['', 'abc12', 'abcdefgh', '12345678', `${'ab1'.repeat(22)}`, 'has space1', 'password1', 'ravi2026', 'x501234x']) assert.ok((await up('9876501234', bad)).body.fields?.password, `accepted "${bad}"`);
   assert.ok((await up('9876501234', 'tiffin2026', 'not-an-email')).body.fields.email);
   const ok = await up('9876501234', 'tiffin2026', 'Ravi@Example.com');
   assert.equal(ok.status, 201);

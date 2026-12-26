@@ -1,8 +1,9 @@
 // Small pieces shared by the customer, hotel and super admin screens.
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Star, X } from 'lucide-react';
 import { addDays, istDate } from '../../shared/pricing.js';
 
+export { addDays };
 export const money = (n) => `${Number(n) < 0 ? '−' : ''}₹${Math.abs(Number(n || 0)).toLocaleString('en-IN', Number(n || 0) % 1 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : {})}`;
 const TZ = { timeZone: 'Asia/Kolkata' };
 export const time = (at) => new Date(at).toLocaleTimeString('en-IN', { ...TZ, hour: 'numeric', minute: '2-digit' }).toUpperCase();
@@ -13,12 +14,33 @@ export const today = () => istDate(new Date());
 export const hourLabel = (h) => `${h % 12 || 12}${h < 12 ? 'am' : 'pm'}`;
 export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-export function useHash() {
-  const [hash, setHash] = useState(window.location.hash);
-  useEffect(() => { const on = () => setHash(window.location.hash); window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on); }, []);
-  return hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+// Each login has its own address: /user, /hotel and /admin. link('cart') is /user/cart, and
+// link('hotel/sales') is /hotel/sales.
+export const link = (path = '') => (/^(hotel|admin)(\/|$)/.test(path) ? `/${path}` : `/user${path ? `/${path}` : ''}`);
+const changed = () => window.dispatchEvent(new Event('fh-path'));
+export const go = (path) => { window.history.pushState(null, '', link(path)); changed(); };
+// Links saved before each login had its own address (/#/admin/users) still work.
+export function moveOldLinks() {
+  const old = window.location.hash.match(/^#\/(.*)$/);
+  if (old) window.history.replaceState(null, '', link(old[1]));
 }
-export const go = (path) => { window.location.hash = `/${path}`; };
+const decode = (part) => { try { return decodeURIComponent(part); } catch { return part; } };
+export function usePath() {
+  const [path, setPath] = useState(window.location.pathname);
+  useEffect(() => {
+    const on = () => { moveOldLinks(); setPath(window.location.pathname); };
+    // A plain click on one of our own links changes the page without loading the site again.
+    const click = (e) => {
+      const a = e.target.closest?.('a[href^="/"]');
+      if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target) return;
+      e.preventDefault(); window.history.pushState(null, '', a.getAttribute('href')); on();
+    };
+    for (const name of ['popstate', 'fh-path', 'hashchange']) window.addEventListener(name, on);
+    document.addEventListener('click', click);
+    return () => { for (const name of ['popstate', 'fh-path', 'hashchange']) window.removeEventListener(name, on); document.removeEventListener('click', click); };
+  }, []);
+  return path.replace(/^\/+|\/+$/g, '').split('/').map(decode);
+}
 
 // Loads data, keeps it fresh every `every` ms while the tab is visible, and keeps showing the
 // last good data if one refresh fails.
@@ -70,18 +92,26 @@ export function useToast() {
   return { show, fail, node: <div className="toast-slot" aria-live="polite">{toast && <div className={`toast${toast.bad ? ' bad' : ''}`}>{toast.text}</div>}</div> };
 }
 
-// Today / Yesterday / last 7 days / this month / any dates.
+// Today / Yesterday / Last 7 days / This month / Custom (any two dates).
 export function RangePicker({ range, onChange }) {
   const t = today();
-  const presets = [['Today', t, t], ['Yesterday', addDays(t, -1), addDays(t, -1)], ['7 days', addDays(t, -6), t], ['This month', `${t.slice(0, 8)}01`, t]];
+  const presets = [['Today', t, t], ['Yesterday', addDays(t, -1), addDays(t, -1)], ['Last 7 days', addDays(t, -6), t], ['This month', `${t.slice(0, 8)}01`, t]];
+  const [custom, setCustom] = useState(!presets.some(([, from, to]) => range.from === from && range.to === to));
+  const chosen = custom ? null : presets.find(([, from, to]) => range.from === from && range.to === to);
   return (
     <div className="range">
-      <div className="seg" role="group" aria-label="Quick dates">{presets.map(([label, from, to]) => <button type="button" key={label} aria-pressed={range.from === from && range.to === to} onClick={() => onChange({ from, to })}>{label}</button>)}</div>
-      <input type="date" aria-label="From date" max={range.to} value={range.from} onChange={(e) => e.target.value && onChange({ ...range, from: e.target.value })} />
-      <span>to</span>
-      <input type="date" aria-label="To date" min={range.from} max={t} value={range.to} onChange={(e) => e.target.value && onChange({ ...range, to: e.target.value })} />
+      <div className="seg" role="group" aria-label="Dates">{presets.map((p) => <button type="button" key={p[0]} aria-pressed={chosen === p} onClick={() => { setCustom(false); onChange({ from: p[1], to: p[2] }); }}>{p[0]}</button>)}<button type="button" aria-pressed={custom} onClick={() => setCustom(true)}>Custom</button></div>
+      {custom && <div className="range-dates"><label>From <input type="date" max={range.to} value={range.from} onChange={(e) => e.target.value && onChange({ ...range, from: e.target.value })} /></label><label>To <input type="date" min={range.from} max={t} value={range.to} onChange={(e) => e.target.value && onChange({ ...range, to: e.target.value })} /></label></div>}
     </div>
   );
+}
+
+// Shows stars. With onChange it is a choice of 1 to 5; without, it is a picture of the average.
+const words = ['', 'Bad', 'Not good', 'Okay', 'Good', 'Loved it'];
+export function Stars({ value, onChange, label, size = 18 }) {
+  const all = [1, 2, 3, 4, 5];
+  if (!onChange) return <span className="stars-show" role="img" aria-label={`${value} of 5 stars`}>{all.map((n) => <Star key={n} size={size} fill={n <= Math.round(value) ? 'currentColor' : 'none'} />)}</span>;
+  return <div className="stars" role="radiogroup" aria-label={label}>{all.map((n) => <button type="button" role="radio" aria-checked={value === n} aria-label={`${n} of 5, ${words[n]}`} key={n} onClick={() => onChange(n)}><Star size={size} fill={n <= value ? 'currentColor' : 'none'} /></button>)}<span>{words[value] || ''}</span></div>;
 }
 
 export function download(name, text, type = 'text/csv') {

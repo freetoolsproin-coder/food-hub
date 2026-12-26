@@ -13,3 +13,6 @@ _backup_before_logins/
 # Private files: never upload
 github-apis.txt
 Claude outputs/
+_backup_before_wallet/
+mobile/android/
+mobile/ios/
