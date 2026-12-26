@@ -30,10 +30,12 @@ Phones and tablets on the same Wi-Fi can open `http://<computer-ip>:5173`.
 ## Rules the app follows
 - **Menu:** items 1 to 52 are the printed menu card. 60 more common items are ready but hidden, with sample prices. Hotel > Menu > Hidden: set the price, then Put on sale.
 - **GST** is added only after you fill in the GSTIN in Settings. Until then bills show no GST. Check the rate with your accountant.
+- **Cash in and out** entries can be edited until the drawer is closed. The old amount stays with the entry and in the super admin's activity list. Refunds and wallet top-ups are added by the app and cannot be edited.
 - **Bills are never deleted.** A cancelled bill stays in the list with the reason; cash goes out of the drawer as a refund and stock is put back.
 - Bill numbers run in order for each hotel and financial year, for example `FH/2627/00001`.
 - **Passwords:** 5 wrong tries lock a number for 15 minutes. Easy ones like 123456 are refused. A login that still has an old 6-digit password can sign in once with it and is then asked for a new one.
-- **Forgot password:** with email set up (below), the person gets a 6-digit code by email that works for 15 minutes. Without it, the super admin sees the request on the Overview page and under Users or Hotel logins: **Reset password** gives a code that works for 2 hours, with a **Send on WhatsApp** button that opens a chat with the registered number. Five wrong codes cancel the code. A changed password signs out every other device. To reset the super admin password without email, change `SUPERADMIN_PASSWORD` in `server/.env` (or `SUPERADMIN_PIN`, if that is the name already there) and restart.
+- **New accounts:** both sign-in pages have **Create an account**. Customers can order at once. A hotel account waits until the super admin approves it under Hotel logins, for an existing hotel or a new one; until then it cannot sign in.
+- **Forgot password:** with WhatsApp or email set up (below), the person gets a 6-digit code by itself that works for 15 minutes. Without them, the super admin sees the request on the Overview page and under Users or Hotel logins: **Reset password > Send 6-digit code on WhatsApp** opens WhatsApp with the message ready for the registered number; press Send there. That code works for 2 hours. Five wrong codes cancel the code. A changed password signs out every other device. To reset the super admin password without email, change `SUPERADMIN_PASSWORD` in `server/.env` (or `SUPERADMIN_PIN`, if that is the name already there) and restart.
 - The server checks every price, coupon and stock count again when a bill or order is saved.
 
 ## Wallet
@@ -53,6 +55,12 @@ Phones and tablets on the same Wi-Fi can open `http://<computer-ip>:5173`.
 
 ## Optional settings
 Put these in `server/.env` on the computer, or in Vercel > Settings > Environment Variables, then restart or redeploy.
+
+**Reset codes on WhatsApp, sent by itself:** needs a Meta Business account and a phone number that is not used in the normal WhatsApp app. Meta charges for each code.
+1. At developers.facebook.com create a Business app, add WhatsApp, and register the number. Copy its *Phone number ID*.
+2. In WhatsApp Manager > Message templates create one in the category **Authentication** with a **Copy code** button, language English (US), name `password_reset_code`, and wait for approval.
+3. In Business settings create a system user and a permanent token with the permission `whatsapp_business_messaging`.
+4. Set `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_ID`. Set `WHATSAPP_TEMPLATE` or `WHATSAPP_LANGUAGE` only if yours differ. If a message cannot be sent, email is tried next, then the super admin sees the request.
 
 **Reset codes by email, free with Gmail:** turn on 2-Step Verification for the Google account, make an *app password* (myaccount.google.com/apppasswords), then set `SMTP_HOST=smtp.gmail.com`, `SMTP_USER=<your gmail>` and `SMTP_PASS=<the app password>`. Set `SUPERADMIN_EMAIL` and `HOTEL_EMAIL` so those logins can reset by email too. Resend (`RESEND_API_KEY`, `MAIL_FROM`) also works.
 

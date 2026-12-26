@@ -16,6 +16,7 @@ const { cancelOrder, findCouponFor, giveTokenNumber, moveStock, readItems, requi
 const { addTopup, balanceOf, checkTopup, credit, expireOld, moveRefundToSource, payFromWallet, rules, topupsOf, walletView } = await import('./wallet.js');
 const { capturedPayment, gatewayKey, gatewayReady, signatureOk, startPayment, webhookOk } = await import('./gateway.js');
 const { mailReady, sendMail } = await import('./mail.js');
+const { sendWhatsappCode, whatsappReady } = await import('./whatsapp.js');
 const { validateUtr } = await import('../../shared/wallet.js');
 const { hotel: hotelRoutes } = await import('./hotel.js');
 const { admin: adminRoutes } = await import('./admin.js');
@@ -60,7 +61,7 @@ async function ensureLogin(role, prefix) {
   if (owner && owner.role !== role) { console.warn(`${label} login NOT updated. ${prefix}_MOBILE already belongs to a ${owner.role} login. Use another number.`); return; }
   const user = db.users.find((u) => u.role === role && u.envPin) || owner;
   if (!user) {
-    if (role === 'hotel' && db.users.some((u) => u.role === 'hotel')) return;
+    if (role === 'hotel' && db.users.some((u) => u.role === 'hotel' && !u.pending)) return;
     const hashed = await hashPassword(password);
     db.users.push({ id: newId('u'), name: cleanText(process.env[`${prefix}_NAME`], 100) || (role === 'superadmin' ? 'Super Admin' : 'Hotel Counter'), mobile, role, ...(role === 'hotel' ? { hotelId: db.restaurants[0].id } : {}), createdAt: new Date().toISOString(), mustChangePin: true, envPin: hashed, envMobile: mobile, ...hashed });
     addEmail(db.users.at(-1));
@@ -68,6 +69,7 @@ async function ensureLogin(role, prefix) {
     console.log(`${label} login created from server/.env`);
     return;
   }
+  if (user.pending) { delete user.pending; user.hotelId = db.restaurants[0].id; } // the owner's own number
   addEmail(user);
   const newPassword = !(await passwordMatches(password, user.envPin));
   const newMobile = mobile !== (user.envMobile || user.mobile);
@@ -115,7 +117,8 @@ const publicHotel = (h) => {
   return { id, name, cuisine, image, rating, offer, address, phone, fee, minOrder, prepMinutes, openTime, closeTime, gstin, gstRate, pricesIncludeGst, acceptingOnline, active, fssai, ratingCount, acceptsWallet, upiId, time: `${prepMinutes}–${prepMinutes + 10} min` };
 };
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'FoodHub API' }));
-const publicHotels = () => db.restaurants.filter((h) => h.active !== false).map(publicHotel);
+// A new hotel shows to customers once it has a dish on sale.
+const publicHotels = () => db.restaurants.filter((h) => h.active !== false && db.foods.some((f) => f.restaurantId === h.id && f.available !== false)).map(publicHotel);
 const publicFoods = (hotelId) => {
   const active = new Set(db.restaurants.filter((h) => h.active !== false).map((h) => h.id));
   return db.foods.filter((f) => f.available !== false && active.has(f.restaurantId) && (!hotelId || f.restaurantId === hotelId))
@@ -123,7 +126,7 @@ const publicFoods = (hotelId) => {
 };
 app.get('/api/menu', (_req, res) => res.json({ hotels: publicHotels(), foods: publicFoods() }));
 // What this server can do, so the pages only offer what really works.
-app.get('/api/options', (_req, res) => res.json({ mailCodes: mailReady(), onlinePayment: gatewayReady(), wallet: { ...rules() } }));
+app.get('/api/options', (_req, res) => res.json({ mailCodes: mailReady(), codesBy: codesBy(), onlinePayment: gatewayReady(), wallet: { ...rules() } }));
 app.get('/api/restaurants', (_req, res) => res.json(publicHotels()));
 app.get('/api/foods', (req, res) => res.json(publicFoods(req.query.restaurantId)));
 
@@ -155,6 +158,10 @@ function whoIs({ mobile, email }) {
 app.post('/api/auth/signup', route(async (req, res) => {
   const body = req.body || {};
   const fields = validateSignup(body);
+  // Anyone may ask for a hotel login, but it opens bills and cash, so it waits for the super admin.
+  const forHotel = body.portal === 'hotel';
+  const hotelName = cleanText(body.hotelName, 80);
+  if (forHotel && hotelName.length < 2) fields.hotelName = 'Enter the hotel name';
   if (Object.keys(fields).length) badFields(fields);
   if (!signups.allow(req.ip)) fail(429, `Too many new accounts from this device. ${wait(signups.minutes(req.ip))}`);
   const mobile = normalizeMobile(body.mobile);
@@ -169,6 +176,13 @@ app.post('/api/auth/signup', route(async (req, res) => {
   const hashed = await hashPassword(body.password);
   taken(); // again, in case the number was taken while hashing
   const now = new Date().toISOString();
+  if (forHotel) {
+    db.users.push({ id: newId('u'), name: body.name.trim().replace(/\s+/g, ' '), mobile, email, role: 'hotel', hotelId: null, pending: { hotelName }, createdAt: now, ...hashed });
+    audit(null, 'Hotel account requested', `${body.name.trim()} (${mobile}) for ${hotelName}`);
+    save();
+    res.status(201).json({ pending: true });
+    return;
+  }
   const user = { id: newId('u'), name: body.name.trim().replace(/\s+/g, ' '), mobile, email, role: 'customer', createdAt: now, lastLoginAt: now, ...hashed };
   db.users.push(user);
   res.status(201).json(createSession(user));
@@ -179,7 +193,7 @@ app.post('/api/auth/login', route(async (req, res) => {
   const portal = portals[body.portal] ? body.portal : 'customer';
   const fields = validateLogin(body);
   if (Object.keys(fields).length) badFields(fields);
-  if (setupProblem[portal] && !db.users.some((u) => u.role === portal)) fail(409, `This login is not set up yet. ${setupProblem[portal]}. ${process.env.VERCEL ? 'Fix it in Vercel > Settings > Environment Variables, then redeploy.' : 'Fix it in server/.env, then restart.'}`);
+  if (setupProblem[portal] && !db.users.some((u) => u.role === portal && !u.pending)) fail(409, `This login is not set up yet. ${setupProblem[portal]}. ${process.env.VERCEL ? 'Fix it in Vercel > Settings > Environment Variables, then redeploy.' : 'Fix it in server/.env, then restart.'}`);
   if (!byDevice.allow(req.ip)) fail(429, `Too many tries from this device. ${wait(byDevice.minutes(req.ip))}`);
   const { user, key, by } = whoIs(body);
   if (!byAccount.allow(key)) fail(429, `Too many wrong tries, so this login is locked. ${wait(byAccount.minutes(key))}`);
@@ -191,6 +205,7 @@ app.post('/api/auth/login', route(async (req, res) => {
   byAccount.clear(key);
   if (user.blocked) fail(403, 'This login is blocked. Contact the super admin.');
   if (user.role !== portal) fail(403, `This is a ${portals[user.role].toLowerCase()} login. Use the ${portals[user.role].toLowerCase()} sign-in page.`, { portal: user.role });
+  if (user.pending) fail(403, 'Your account is waiting for approval by the super admin. You can sign in after that.');
   if (user.role === 'hotel' && findHotel(user.hotelId)?.active === false) fail(403, 'This hotel has been switched off by the super admin');
   if (isOldPin(body.password)) user.mustChangePin = true; // move old 6-digit passwords to the new rule
   if (user.kdf !== KDF_NOW) Object.assign(user, await hashPassword(body.password)); // and old hashes to the stronger one
@@ -203,6 +218,8 @@ app.post('/api/auth/login', route(async (req, res) => {
 // Forgot password, step 1. The code goes by email when an email service is set up and the login has
 // an email; otherwise the super admin sees the request and gives the code on the phone. The answer
 // is the same whether or not the login exists.
+// How codes reach people without anyone's help: WhatsApp first, then email.
+const codesBy = () => (whatsappReady() ? 'whatsapp' : mailReady() ? 'email' : '');
 const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const brand = () => db.restaurants[0]?.name || 'FoodHub';
 app.post('/api/auth/forgot', route(async (req, res) => {
@@ -213,22 +230,27 @@ app.post('/api/auth/forgot', route(async (req, res) => {
   if (!resetAsksByDevice.allow(req.ip)) fail(429, `Too many requests from this device. ${wait(resetAsksByDevice.minutes(req.ip))}`);
   if (!resetAsks.allow(key)) fail(429, `You have asked several times. ${wait(resetAsks.minutes(key))}`);
   // Sending an email takes time; answering at the same speed either way gives nothing away.
-  const even = mailReady() ? pause(1500) : null;
-  if (user && !user.blocked && user.role === portal && (user.role !== 'superadmin' || (mailReady() && user.email))) {
+  const even = codesBy() ? pause(1500) : null;
+  if (user && !user.blocked && user.role === portal && (user.role !== 'superadmin' || whatsappReady() || (mailReady() && user.email))) {
     user.resetRequestedAt = new Date().toISOString();
-    if (mailReady() && user.email) {
+    const byMail = mailReady() && user.email;
+    if (whatsappReady() || byMail) {
       const code = randomCode();
-      try {
-        const hashed = await hashPassword(code);
-        await sendMail(user.email, `${code} is your password reset code`, `Hello ${user.name},\n\nYour ${brand()} password reset code is ${code}. It works for 15 minutes and only once.\n\nIf you did not ask for this, ignore this email. Your password has not changed. Never share this code with anyone.`);
-        user.reset = { ...hashed, expiresAt: Date.now() + MIN15, tries: 0 };
-        delete user.resetRequestedAt;
-      } catch (error) { console.error('Reset email not sent:', error.message); } // the super admin still sees the request
+      const hashed = await hashPassword(code);
+      const mail = () => sendMail(user.email, `${code} is your password reset code`, `Hello ${user.name},\n\nYour ${brand()} password reset code is ${code}. It works for 15 minutes and only once.\n\nIf you did not ask for this, ignore this email. Your password has not changed. Never share this code with anyone.`);
+      for (const send of [...(whatsappReady() ? [() => sendWhatsappCode(user.mobile, code)] : []), ...(byMail ? [mail] : [])]) {
+        try {
+          await send();
+          user.reset = { ...hashed, expiresAt: Date.now() + MIN15, tries: 0 };
+          delete user.resetRequestedAt;
+          break;
+        } catch (error) { console.error('Reset code not sent:', error.message); } // the super admin still sees the request
+      }
     }
     save();
   }
   await even;
-  res.json({ ok: true, mail: mailReady() });
+  res.json({ ok: true, mail: mailReady(), codesBy: codesBy() });
 }));
 
 // Tells the owner of the login that the password changed, in case it was not them.

@@ -42,7 +42,7 @@ function Portal({ portal, start, children }) {
   if (token && !user && portal !== 'customer') return <main className="login"><section className="login-card"><p>Opening…</p><Notice>{offline}</Notice>{offline && <button className="btn" onClick={check}>Try again</button>}</section></main>;
   if (user?.mustChangePassword) return <ChangePassword token={token} user={user} forced onDone={setUser} onSignOut={() => signOut()} />;
   const session = { token, user, call, signOut, setUser, signedIn, message };
-  if (!user && portal !== 'customer') return <LoginPage key={`${portal}-${start}`} portal={portal} start={start === 'forgot' ? 'forgot' : 'login'} onSignedIn={signedIn} message={message} />;
+  if (!user && portal !== 'customer') return <LoginPage key={`${portal}-${start}`} portal={portal} start={['forgot', 'reset', ...(portal === 'hotel' ? ['signup'] : [])].includes(start) ? start : 'login'} onSignedIn={signedIn} message={message} />;
   return children(session);
 }
 

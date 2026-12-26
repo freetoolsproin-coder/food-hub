@@ -209,17 +209,43 @@ hotel.post('/cash/open', route((req, res) => {
   save();
   res.status(201).json(shiftView(shift));
 }));
+// Written by the app itself for a cancelled bill or a wallet top-up. They must match that bill or
+// top-up, so they cannot be typed in or changed by hand.
+const OWN_ENTRIES = ['Refund', 'Wallet top-up'];
+function readMove(body) {
+  const { type } = body || {};
+  if (!['in', 'out'].includes(type)) fail(400, 'Choose cash in or cash out');
+  const amount = amountOf(body.amount, 'Amount', { min: 1 });
+  const category = cleanText(body.category, 40) || 'Other';
+  if (OWN_ENTRIES.includes(category)) fail(400, 'Choose another reason. The app adds this one itself.');
+  return { type, amount, category, note: cleanText(body.note, 200) };
+}
 hotel.post('/cash/move', route((req, res) => {
   const shift = needShift(req.hotel.id);
-  const { type } = req.body || {};
-  if (!['in', 'out'].includes(type)) fail(400, 'Choose cash in or cash out');
-  const amount = amountOf(req.body.amount, 'Amount', { min: 1 });
-  const category = cleanText(req.body.category, 40) || 'Other';
-  const note = cleanText(req.body.note, 200);
+  const { type, amount, category, note } = readMove(req.body);
   if (type === 'out' && amount > shiftView(shift).expected) fail(400, `Only ₹${shiftView(shift).expected} should be in the drawer`);
   shift.movements.push({ id: newId(), type, category, amount, note, at: new Date().toISOString(), by: req.user.name });
   save();
   res.status(201).json(shiftView(shift));
+}));
+// Corrects an entry while the drawer is still open. What it said before is kept with the entry and in
+// the activity log. After closing, the day has been counted and signed off, so it stays as it is.
+hotel.patch('/cash/move/:id', route((req, res) => {
+  const move = openShift(req.hotel.id)?.movements.find((m) => m.id === req.params.id);
+  if (!move) fail(409, 'Only entries since the drawer was opened can be edited. That day is closed.');
+  if (OWN_ENTRIES.includes(move.category)) fail(409, 'The app made this entry for a cancelled bill or a wallet top-up, so it cannot be edited');
+  const next = readMove(req.body);
+  const before = { type: move.type, category: move.category, amount: move.amount, note: move.note };
+  if (Object.keys(before).every((k) => before[k] === next[k])) return res.json(shiftView(openShift(req.hotel.id)));
+  const worth = (m) => (m.type === 'in' ? m.amount : -m.amount);
+  const expected = round2(shiftView(openShift(req.hotel.id)).expected - worth(before) + worth(next));
+  if (expected < 0 && worth(next) < worth(before)) fail(400, `That is more cash than the drawer had. It would be ₹${Math.abs(expected)} short.`);
+  Object.assign(move, next);
+  (move.edits ||= []).push({ ...before, at: new Date().toISOString(), by: req.user.name });
+  const say = (m) => `${m.category} ${m.type} ₹${m.amount}${m.note ? ` (${m.note})` : ''}`;
+  audit(req.user, 'Cash entry changed', `${say(before)} to ${say(next)}`, req.hotel.id);
+  save();
+  return res.json(shiftView(openShift(req.hotel.id)));
 }));
 hotel.post('/cash/close', route((req, res) => {
   const shift = needShift(req.hotel.id);

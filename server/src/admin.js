@@ -6,6 +6,7 @@ import { isSale, openShift } from './orders.js';
 import { dateRange, readHotel, shiftView } from './hotel.js';
 import { ratingsReport, salesReport } from './reports.js';
 import { balanceOf, credit, expireOld, rules, spend, topupsOf, walletReport, walletView } from './wallet.js';
+import { sendWhatsappCode, whatsappReady } from './whatsapp.js';
 import { addDays, istDate, round2 } from '../../shared/pricing.js';
 import { normalizeEmail, normalizeMobile, validateEmail, validateMobile, validateName } from '../../shared/validation.js';
 
@@ -23,6 +24,7 @@ admin.get('/overview', route((req, res) => {
     today: salesReport(null, day, day).totals,
     week: all.totals, range: { from, to, totals: chosen.totals, previous: chosen.previous, days: chosen.days, hours: chosen.hours }, ratings: ratingsReport(null, from, to), wallet: walletReport(null, from, to), topItems: chosen.items.slice(0, 8).map(({ hours: _h, ...i }) => i),
     customers: db.users.filter((u) => u.role === 'customer').length,
+    hotelRequests: db.users.filter((u) => u.pending).length,
     resetRequests: { hotel: db.users.filter((u) => u.role === 'hotel' && u.resetRequestedAt).length, customer: db.users.filter((u) => u.role === 'customer' && u.resetRequestedAt).length },
     newCustomers: db.users.filter((u) => u.role === 'customer' && istDate(u.createdAt) >= weekAgo).length,
     hotels: db.restaurants.map((h) => {
@@ -80,7 +82,7 @@ admin.patch('/hotels/:id', route((req, res) => {
 // ---------- logins (hotel and customer) ----------
 const view = (u, stats) => ({
   id: u.id, name: u.name, mobile: u.mobile, email: u.email || '', role: u.role, hotelId: u.hotelId, hotelName: findHotel(u.hotelId)?.name, blocked: Boolean(u.blocked), mustChangePassword: Boolean(u.mustChangePin),
-  createdAt: u.createdAt, lastLoginAt: u.lastLoginAt || null, resetRequestedAt: u.resetRequestedAt || null, ...(stats || {}), ...(u.role === 'customer' ? { wallet: balanceOf(u.id).total } : {}),
+  pending: u.pending || null, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt || null, resetRequestedAt: u.resetRequestedAt || null, ...(stats || {}), ...(u.role === 'customer' ? { wallet: balanceOf(u.id).total } : {}),
 });
 admin.get('/users', route((req, res) => {
   const role = req.query.role === 'hotel' ? 'hotel' : 'customer';
@@ -148,6 +150,35 @@ admin.patch('/users/:id', route((req, res) => {
   save();
   res.json(view(user));
 }));
+// A hotel account made on the sign-in page. Approve it for a hotel here, or for a new one that
+// starts with an empty menu and online orders paused.
+const waiting = (req) => { const user = target(req); return user.pending ? user : fail(409, 'This request has already been answered'); };
+admin.post('/users/:id/approve', route((req, res) => {
+  const user = waiting(req);
+  let hotel = findHotel(req.body?.hotelId);
+  if (req.body?.newHotel === true) {
+    const initials = user.pending.hotelName.toUpperCase().replace(/[^A-Z0-9 ]/g, '').split(' ').filter(Boolean).map((w) => w[0]).join('').slice(0, 3) || 'H';
+    let billPrefix = initials;
+    for (let i = 2; db.restaurants.some((r) => r.billPrefix === billPrefix); i += 1) billPrefix = `${initials}${i}`;
+    const base = { id: newId('h'), name: '', cuisine: '', rating: null, ratingCount: 0, time: '20–30 min', offer: '', image: '', ...hotelDefaults, acceptsWallet: false, billPrefix: '' };
+    hotel = readHotel({ name: user.pending.hotelName, billPrefix, acceptingOnline: false }, base, req.user);
+    db.restaurants.push(hotel);
+    audit(req.user, 'Hotel added', hotel.name, hotel.id);
+  }
+  if (!hotel) fail(400, 'Choose a hotel for this login');
+  user.hotelId = hotel.id;
+  delete user.pending;
+  audit(req.user, 'Hotel account approved', `${user.name} (${user.mobile}) for ${hotel.name}`, hotel.id);
+  save();
+  res.json(view(user));
+}));
+admin.post('/users/:id/reject', route((req, res) => {
+  const user = waiting(req);
+  db.users.splice(db.users.indexOf(user), 1); // never used, and the number is free to ask again
+  audit(req.user, 'Hotel account rejected', `${user.name} (${user.mobile}) for ${user.pending.hotelName}`);
+  save();
+  res.json({ ok: true });
+}));
 // The person types this code on the forgot-password page together with a new password. Their old
 // password keeps working until then, so a false request cannot lock anyone out.
 admin.post('/users/:id/reset-code', route(async (req, res) => {
@@ -156,9 +187,12 @@ admin.post('/users/:id/reset-code', route(async (req, res) => {
   const code = randomCode();
   user.reset = { ...(await hashPassword(code)), expiresAt: Date.now() + 2 * 60 * 60 * 1000, tries: 0 }; // 2 hours
   delete user.resetRequestedAt;
-  audit(req.user, 'Reset code given', `${user.name} (${user.mobile})`, user.hotelId);
+  // sent: WhatsApp accepted it. Otherwise the super admin sends it from their own WhatsApp.
+  let sent = false; let problem = '';
+  if (req.body?.whatsapp === true && whatsappReady()) try { await sendWhatsappCode(user.mobile, code); sent = true; } catch (error) { problem = error.message; console.error('WhatsApp code not sent:', problem); }
+  audit(req.user, sent ? 'Reset code sent on WhatsApp' : 'Reset code given', `${user.name} (${user.mobile})`, user.hotelId);
   save();
-  res.json({ user: view(user), code });
+  res.json({ user: view(user), code, sent, problem });
 }));
 admin.get('/users/:id/orders', route((req, res) => res.json(orders.filter((o) => o.userId === target(req).id).slice(-100).reverse())));
 

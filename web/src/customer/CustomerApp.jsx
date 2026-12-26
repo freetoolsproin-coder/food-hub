@@ -68,16 +68,16 @@ export default function CustomerApp({ session, path }) {
   }
 
   const view = path[0] || 'menu';
-  const needsLogin = ['login', 'signup', 'forgot', 'orders', 'order', 'account', 'wallet'].includes(view) || view === 'checkout';
+  const needsLogin = ['login', 'signup', 'forgot', 'reset', 'orders', 'order', 'account', 'wallet'].includes(view) || view === 'checkout';
   let page;
-  if (!session.user && needsLogin && !session.token) return <LoginPage key={view} portal="customer" brand={hotel?.name} phone={hotel?.phone} start={['signup', 'forgot'].includes(view) ? view : 'login'} message={session.message} onSignedIn={(r) => { session.signedIn(r); if (['login', 'signup', 'forgot'].includes(view)) go(count ? 'cart' : ''); if (view === 'checkout') go('cart'); }} />;
+  if (!session.user && needsLogin && !session.token) return <LoginPage key={view} portal="customer" brand={hotel?.name} phone={hotel?.phone} start={['signup', 'forgot', 'reset'].includes(view) ? view : 'login'} message={session.message} onSignedIn={(r) => { session.signedIn(r); if (['login', 'signup', 'forgot', 'reset'].includes(view)) go(count ? 'cart' : ''); if (view === 'checkout') go('cart'); }} />;
   else if (menu.loading && !menu.data) page = <div className="skeleton home-wait" aria-label="Loading the menu"><i /><i /><i /><i /></div>;
   else if (!hotel) page = <div className="cust-page"><Empty title={menu.error ? 'The menu could not load' : 'No hotel is open for orders'}>{menu.error}</Empty><button className="btn" onClick={menu.reload}>Try again</button></div>;
   else if (view === 'cart' || view === 'checkout') page = <CartPage {...{ session, cart, setCart, lines, subtotal, change, toast, options }} hotel={cartHotel || hotel} onPlaced={(o) => { setCart(emptyCart); menu.reload(); go(`order/${o.id}`); }} onMenuChanged={menu.reload} />;
   else if (view === 'wallet') page = session.user ? <WalletPage session={session} hotel={hotel} toast={toast} /> : <div className="cust-page"><p>Opening…</p></div>;
   else if (view === 'orders') page = <Orders session={session} onReorder={reorder} />;
   else if (view === 'order') page = <TrackOrder key={path[1]} id={path[1]} session={session} onReorder={reorder} toast={toast} />;
-  else if (['account', 'login', 'signup', 'forgot'].includes(view)) page = session.user ? <Account session={session} toast={toast} /> : <div className="cust-page"><p>Opening…</p></div>;
+  else if (['account', 'login', 'signup', 'forgot', 'reset'].includes(view)) page = session.user ? <Account session={session} toast={toast} /> : <div className="cust-page"><p>Opening…</p></div>;
   else if (view === 'dish') page = <ProductDetails dishId={path[1]} foods={foods} restaurants={hotels} cart={cart.lines} loading={menu.loading} onUpdateCart={change} onAddToCart={(id, options, qty) => change(lineKey(id, options), qty)} onOpen={(id) => go(`dish/${id}`)} onBack={() => go('')} onViewCart={() => go('cart')} />;
   else page = <Home {...{ hotel, hotels, foods: mine, lines, change, favourite, favourites, options }} user={session.user} onHotel={(id) => { setChosen(id); try { localStorage.setItem('fh-hotel', id); } catch { /* private window */ } }} />;
 

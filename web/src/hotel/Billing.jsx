@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Minus, Pause, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react';
+import { Clock, Minus, Pause, Pencil, Play, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { Dialog, Empty, Field, Notice, go, lineDetail, money, plural, time, useLoad } from '../ui.jsx';
 import { requestId } from '../auth.js';
 import { NOTE_MAX, SPICE_LEVELS, computeBill, lineKey, parseLineKey, unitPrice } from '../../../shared/pricing.js';
@@ -20,6 +20,8 @@ export default function Billing({ call, hotel, info, refresh, toast, base }) {
   const [editing, setEditing] = useState('');
   const [paying, setPaying] = useState(false);
   const [done, setDone] = useState(null);
+  const [view, setView] = useState('bill'); // the right side shows this bill, or the ones on hold
+  const [naming, setNaming] = useState(false);
   const search = useRef(null);
   const billRef = useRef(null);
   const [atBill, setAtBill] = useState(false); // on a phone the bill sits below the items
@@ -50,6 +52,7 @@ export default function Billing({ call, hotel, info, refresh, toast, base }) {
   function change(key, by) {
     const food = menu.find((f) => f.id === parseLineKey(key).foodId);
     if (by > 0 && food.stock !== null && qtyOf(food.id) + by > food.stock) { toast.fail(new Error(food.stock ? `Only ${food.stock} ${food.name} left` : `${food.name} is sold out`)); return; }
+    setView('bill');
     setBill((b) => { const next = { ...b.lines, [key]: (b.lines[key] || 0) + by }; if (next[key] <= 0) delete next[key]; return { ...b, lines: next }; });
   }
   function enter(e) {
@@ -58,8 +61,23 @@ export default function Billing({ call, hotel, info, refresh, toast, base }) {
     if (hit) { change(hit.id, 1); setQuery(''); }
   }
   function clear() { setBill(blank()); setEditing(''); }
-  function hold() { setHeld([{ ...bill, id: requestId(), at: new Date().toISOString(), count, total: total.total }, ...held]); clear(); toast.show('Bill kept on hold'); }
-  function resume(h) { const { id, at, count: _c, total: _t, ...saved } = h; setHeld((list) => [...(count ? [{ ...bill, id: requestId(), at: new Date().toISOString(), count, total: total.total }] : []), ...list.filter((x) => x.id !== id)]); setBill(saved); }
+  const parked = (more) => ({ ...bill, ...more, id: requestId(), at: new Date().toISOString(), count, total: total.total });
+  const nameOf = (h) => (h.type === 'Dine-in' && h.table ? `Table ${h.table}` : h.customer || h.type);
+  function hold(more = {}) { const h = parked(more); setHeld((list) => [...list, h]); clear(); setNaming(false); toast.show(`${nameOf(h)} is on hold`); }
+  // A bill with a table or a name can be found again; any other one is asked for a name first.
+  const askHold = () => (bill.customer || (bill.type === 'Dine-in' && bill.table) ? hold() : setNaming(true));
+  function resume(h) {
+    const { id, at: _a, count: _c, total: _t, ...saved } = h;
+    const now = count ? parked() : null;
+    setHeld((list) => [...list.filter((x) => x.id !== id), ...(now ? [now] : [])]);
+    setBill(saved); setEditing(''); setView('bill');
+    if (now) toast.show(`The bill you were on (${nameOf(now)}) is on hold now`);
+  }
+  const waiting = [...held].sort((x, y) => (x.at < y.at ? -1 : 1)).map((h) => {
+    const items = Object.entries(h.lines).map(([key, qty]) => { const o = parseLineKey(key); const food = menu.find((f) => f.id === o.foodId); return food && { qty, name: food.name, amount: unitPrice(food, o.addons) * qty }; }).filter(Boolean);
+    return { h, title: nameOf(h), items, total: computeBill({ subtotal: items.reduce((n, i) => n + i.amount, 0), hotel, manualDiscount: h.discount }).total };
+  });
+  const tablesHeld = new Set(held.filter((h) => h.type === 'Dine-in' && h.table).map((h) => h.table));
   const line = lines.find((l) => l.key === editing);
 
   if (foods.data && !info.drawerOpen && !count) return <Empty title="Open the cash drawer to start billing"><p>Count the cash in the drawer once at the start of the day. After that, every bill is matched to it.</p><button className="btn" onClick={() => go(`${base}/cash`)}>Open cash drawer</button></Empty>;
@@ -79,10 +97,11 @@ export default function Billing({ call, hotel, info, refresh, toast, base }) {
       </section>
 
       <section className="pos-bill" ref={billRef} aria-label="Current bill">
-        {held.length > 0 && <div className="held"><span>On hold</span>{held.map((h) => <button key={h.id} onClick={() => resume(h)}>{h.table ? `Table ${h.table}` : h.type}, {time(h.at)}<b>{money(h.total)}</b></button>)}</div>}
+        <div className="bill-tabs" role="group" aria-label="Show"><button aria-pressed={view === 'bill'} onClick={() => setView('bill')}>Current bill{count > 0 && <em>{count}</em>}</button><button aria-pressed={view === 'held'} onClick={() => setView('held')}><Pause size={16} /> On hold{held.length > 0 && <em className="hot">{held.length}</em>}</button></div>
+        {view === 'held' ? <HeldBills list={waiting} ready={Boolean(foods.data)} busy={count > 0} onResume={resume} onDelete={(h) => { setHeld((list) => list.filter((x) => x.id !== h.id)); toast.show(`${nameOf(h)} deleted`); }} /> : <>
         <div className="bill-type">
           <div className="seg" role="group" aria-label="Order type">{['Dine-in', 'Takeaway'].map((t) => <button key={t} aria-pressed={bill.type === t} onClick={() => patch({ type: t })}>{t}</button>)}</div>
-          {bill.type === 'Dine-in' && hotel.tables > 0 && <select aria-label="Table" value={bill.table} onChange={(e) => patch({ table: e.target.value })}><option value="">No table</option>{Array.from({ length: hotel.tables }, (_, i) => <option key={i} value={String(i + 1)}>Table {i + 1}</option>)}</select>}
+          {bill.type === 'Dine-in' && hotel.tables > 0 && <select aria-label="Table" value={bill.table} onChange={(e) => patch({ table: e.target.value })}><option value="">No table</option>{Array.from({ length: hotel.tables }, (_, i) => <option key={i} value={String(i + 1)}>Table {i + 1}{tablesHeld.has(String(i + 1)) ? ' (on hold)' : ''}</option>)}</select>}
         </div>
         <ul className="lines">
           {lines.map((l) => (
@@ -99,10 +118,12 @@ export default function Billing({ call, hotel, info, refresh, toast, base }) {
           {total.roundOff !== 0 && <p><span>Round off</span><b>{money(total.roundOff)}</b></p>}
           <p className="grand"><span>{plural(count, 'item')}</span><b>{money(total.total)}</b></p>
         </div>
-        <div className="bill-actions"><button className="btn ghost" disabled={!count} onClick={hold}><Pause size={16} /> Hold</button><button className="btn ghost" disabled={!count} onClick={() => { if (window.confirm('Remove all items from this bill?')) clear(); }}><Trash2 size={16} /> Clear</button><button className="btn pay" disabled={!count} onClick={() => setPaying(true)}>Take payment</button></div>
+        <div className="bill-actions"><button className="btn ghost" disabled={!count} onClick={askHold}><Pause size={16} /> Hold</button><button className="btn ghost" disabled={!count} onClick={() => { if (window.confirm('Remove all items from this bill?')) clear(); }}><Trash2 size={16} /> Clear</button><button className="btn pay" disabled={!count} onClick={() => setPaying(true)}>Take payment</button></div></>}
       </section>
 
       {count > 0 && !atBill && <button className="btn pay to-bill" onClick={() => billRef.current.scrollIntoView({ block: 'start' })}><span>{plural(count, 'item')}, {money(total.total)}</span><span>See bill</span></button>}
+      {!count && held.length > 0 && !atBill && <button className="btn to-bill" onClick={() => { setView('held'); billRef.current.scrollIntoView({ block: 'start' }); }}><span>{plural(held.length, 'bill')} on hold</span><span>See</span></button>}
+      {naming && <HoldDialog bill={bill} tables={hotel.tables} tablesHeld={tablesHeld} onClose={() => setNaming(false)} onSave={hold} />}
       {line && <LineDialog line={line} onClose={() => setEditing('')} onSave={(options) => { const key = lineKey(line.food.id, options); setBill((b) => { const next = { ...b.lines }; delete next[line.key]; next[key] = (next[key] || 0) + line.qty; return { ...b, lines: next }; }); setEditing(''); }} />}
       {paying && <PayDialog {...{ bill, patch, total, subtotal, hotel, lines, call }} onClose={() => setPaying(false)} onDone={(order) => { setPaying(false); clear(); setDone(order); foods.reload(); refresh(); }} />}
       {done && <Dialog title={`Bill ${done.billNo}`} onClose={() => setDone(null)}>
@@ -112,6 +133,31 @@ export default function Billing({ call, hotel, info, refresh, toast, base }) {
       </Dialog>}
     </div>
   );
+}
+
+const ago = (at) => { const m = Math.max(0, Math.floor((Date.now() - Date.parse(at)) / 60000)); return m < 1 ? 'Just now' : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min` : plural(Math.floor(m / 1440), 'day'); };
+
+// Bills on hold, the longest waiting first. Each says whose it is, what is in it and what it comes to.
+function HeldBills({ list, ready, busy, onResume, onDelete }) {
+  const [sure, setSure] = useState('');
+  if (!list.length) return <div className="held-list"><Empty title="No bills on hold">Press Hold on a bill to keep it here while you serve someone else.</Empty></div>;
+  return <div className="held-list">{busy && <p className="tip">The bill you are on now moves here when you continue another.</p>}<ul>{list.map(({ h, title, items, total }) => <li key={h.id}>
+    <header><div><b>{title}</b><small>{[title === h.type ? '' : h.type, plural(items.reduce((n, i) => n + i.qty, 0), 'item')].filter(Boolean).join(', ')}</small></div><strong>{ready ? money(total) : money(h.total)}</strong></header>
+    <p className="held-items">{items.slice(0, 4).map((i) => `${i.qty} ${i.name}`).join(', ')}{items.length > 4 ? `, and ${items.length - 4} more` : ''}</p>
+    <p className="held-time"><Clock size={15} /> {ago(h.at)}<span>since {time(h.at)}</span></p>
+    {sure === h.id ? <div className="held-actions" role="alert"><span>Delete this bill?</span><button className="btn danger" onClick={() => { setSure(''); onDelete(h); }}>Delete</button><button className="btn ghost" autoFocus onClick={() => setSure('')}>Keep</button></div>
+      : <div className="held-actions"><button className="btn" onClick={() => onResume(h)} aria-label={`Continue ${title}, ${money(total)}`}><Play size={16} /> Continue bill</button><button className="btn ghost" onClick={() => setSure(h.id)} aria-label={`Delete ${title}`}><Trash2 size={17} /></button></div>}
+  </li>)}</ul></div>;
+}
+function HoldDialog({ bill, tables, tablesHeld, onClose, onSave }) {
+  const [name, setName] = useState(''); const [table, setTable] = useState('');
+  const dine = bill.type === 'Dine-in' && tables > 0;
+  return <Dialog title="Hold this bill" onClose={onClose}><form onSubmit={(e) => { e.preventDefault(); onSave({ customer: name.trim(), ...(table ? { table } : {}) }); }}>
+    <p>{dine ? 'Choose the table or write a name' : 'Write a name'}, so you can find it quickly later.</p>
+    {dine && <div className="table-pick" role="group" aria-label="Table">{Array.from({ length: tables }, (_, i) => String(i + 1)).map((t) => <button type="button" key={t} aria-pressed={table === t} aria-label={`Table ${t}${tablesHeld.has(t) ? ', already on hold' : ''}`} className={tablesHeld.has(t) ? 'taken' : ''} onClick={() => setTable(table === t ? '' : t)}>{t}</button>)}</div>}
+    {dine && tablesHeld.size > 0 && <p className="tip">Yellow tables already have a bill on hold.</p>}
+    <Field label={`Name${dine ? ' (optional)' : ''}`}><input autoFocus={!dine} maxLength={60} value={name} placeholder="For example: Ravi, blue shirt" onChange={(e) => setName(e.target.value)} /></Field>
+    <button className="btn full"><Pause size={16} /> {name.trim() || table ? 'Hold bill' : 'Hold without a name'}</button></form></Dialog>;
 }
 
 function LineDialog({ line, onClose, onSave }) {

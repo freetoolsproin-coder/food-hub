@@ -80,18 +80,24 @@ function SignIn({ portal, who, setWho, show, onSignedIn, note }) {
       {other && <button type="button" className="btn ghost full" onClick={() => go(other.path)}>Go to {other.title.toLowerCase()}</button>}
       <Submit busy={f.busy}>Sign in</Submit>
     </form>
-    {customer && <p className="auth-alt">New here? <button type="button" className="text" onClick={() => leave('signup')}>Create an account</button></p>}</>;
+    {portal !== 'superadmin' && <div className="auth-new"><span>{customer ? 'New here?' : 'New hotel or staff?'}</span><button type="button" className="btn ghost big full" onClick={() => leave('signup')}>Create an account</button></div>}</>;
 }
 
-function SignUp({ who, show, onSignedIn }) {
+function SignUp({ portal, who, setWho, show, onSignedIn }) {
+  const hotel = portal === 'hotel';
   const typed = readLoginName(who);
-  const f = useForm({ name: '', mobile: typed.mobile || '', email: typed.email || '', password: '', repeat: '' }, (v) => { const e = validateSignup(v); const r = validateRepeat(v.password, v.repeat); return r ? { ...e, repeat: r } : e; });
-  const send = async ({ repeat: _r, ...v }) => onSignedIn(await apiRequest('/auth/signup', { body: v }));
+  const f = useForm({ ...(hotel ? { hotelName: '' } : {}), name: '', mobile: typed.mobile || '', email: typed.email || '', password: '', repeat: '' }, (v) => { const e = validateSignup(v); if (hotel && v.hotelName.trim().length < 2) e.hotelName = 'Enter the hotel name'; const r = validateRepeat(v.password, v.repeat); return r ? { ...e, repeat: r } : e; });
+  const send = async ({ repeat: _r, ...v }) => {
+    const r = await apiRequest('/auth/signup', { body: { ...v, portal } });
+    if (!r.pending) { onSignedIn(r); return; }
+    setWho(v.mobile); show('login', 'Account created. The super admin has to approve it first. After that, sign in here with your mobile number and password.');
+  };
   return <>
     <Back onClick={() => show('login')}>Sign in</Back>
-    <h1>Create your account</h1>
-    <p className="auth-sub">Your mobile number is your user name.</p>
+    <h1>{hotel ? 'Create a hotel account' : 'Create your account'}</h1>
+    <p className="auth-sub">Your mobile number is your user name.{hotel && ' The super admin approves new hotel accounts before the first sign-in.'}</p>
     <form onSubmit={f.submit(send)} noValidate>
+      {hotel && <TextField name="hotelName" label="Hotel name" Icon={Store} autoComplete="organization" maxLength={80} placeholder="The hotel you own or work at" {...f.field('hotelName')} />}
       <TextField name="name" label="Your name" Icon={User} autoComplete="name" maxLength={100} placeholder="Full name" {...f.field('name')} />
       <MobileField {...f.field('mobile')} />
       <TextField name="email" label="Email" optional hint="Add it to reset a forgotten password yourself." Icon={Mail} type="email" inputMode="email" autoComplete="email" placeholder="name@example.com" {...f.field('email')} />
@@ -105,18 +111,21 @@ function SignUp({ who, show, onSignedIn }) {
 }
 
 const ResetSteps = ({ at }) => <ol className="auth-steps" aria-label="Steps">{['Your login', 'Code and new password'].map((x, i) => <li key={x} aria-current={at === i ? 'step' : undefined}><i>{i + 1}</i>{x}</li>)}</ol>;
+const waText = 'If this login exists, a 6-digit code is on its way to its mobile number on WhatsApp. It can take a minute and works for 15 minutes.';
 const mailText = 'If this login has an email, a 6-digit code is on its way to it. It can take a minute; look in spam too. It works for 15 minutes.';
 const callText = (portal) => `Request sent. ${portal === 'customer' ? 'The hotel' : 'The super admin'} will send a 6-digit code to your registered mobile number by WhatsApp or a call. It works for 2 hours.`;
+
+const sentText = (by, portal) => (by === 'whatsapp' ? waText : by === 'email' ? mailText : callText(portal));
 
 function Forgot({ portal, who, setWho, show, options }) {
   const f = useForm({ login: who }, nameError);
   const send = async (v) => {
-    const { mail } = await ask('/auth/forgot', { ...v, portal });
+    const { codesBy } = await ask('/auth/forgot', { ...v, portal });
     setWho(v.login);
-    show('reset', mail ? mailText : callText(portal));
+    show('reset', sentText(codesBy, portal));
   };
   const envHelp = <ol className="next"><li>Open <b>Vercel &gt; Settings &gt; Environment Variables</b>. On the hotel’s computer, open <b>server/.env</b> instead.</li><li>Change <b>SUPERADMIN_PASSWORD</b> (or <b>SUPERADMIN_PIN</b>, if you have that one) to a new password.</li><li>Redeploy or restart, then sign in with it.</li></ol>;
-  if (portal === 'superadmin' && !options?.mailCodes) return <><Back onClick={() => show('login')}>Sign in</Back><h1>Forgot password?</h1><p className="auth-sub">Only you can reset this login, from the server settings.</p>{envHelp}</>;
+  if (portal === 'superadmin' && !options?.codesBy) return <><Back onClick={() => show('login')}>Sign in</Back><h1>Forgot password?</h1><p className="auth-sub">Only you can reset this login, from the server settings.</p>{envHelp}</>;
   return <>
     <Back onClick={() => show('login')}>Sign in</Back>
     <h1>Forgot password?</h1>
@@ -124,10 +133,10 @@ function Forgot({ portal, who, setWho, show, options }) {
     <form onSubmit={f.submit(send)} noValidate>
       <LoginName {...f.field('login')} />
       <Notice>{f.problem?.message}</Notice>
-      <Submit busy={f.busy}>{options?.mailCodes ? 'Email me a code' : 'Get a reset code'}</Submit>
+      <Submit busy={f.busy}>{{ whatsapp: 'Send code to my WhatsApp', email: 'Email me a code' }[options?.codesBy] || 'Get a reset code'}</Submit>
     </form>
     <p className="auth-alt">Have a code? <button type="button" className="text" onClick={() => { setWho(f.v.login); show('reset'); }}>Set a new password</button></p>
-    {portal === 'superadmin' && <details><summary>No email on this login?</summary>{envHelp}</details>}</>;
+    {portal === 'superadmin' && <details><summary>Did not get a code?</summary>{envHelp}</details>}</>;
 }
 
 function Reset({ portal, phone, who, show, note, options }) {
@@ -142,11 +151,11 @@ function Reset({ portal, phone, who, show, note, options }) {
   useEffect(() => { if (!left) return undefined; const t = setTimeout(() => setLeft(left - 1), 1000); return () => clearTimeout(t); }, [left]);
   const again = async () => {
     setProblem(''); setLeft(45);
-    try { const { mail } = await ask('/auth/forgot', { login: f.v.login, portal }); setSaid(mail ? `New code requested. Only the newest code works. ${mailText}` : callText(portal)); } catch (e) { setProblem(e.message); setLeft(0); }
+    try { const { codesBy } = await ask('/auth/forgot', { login: f.v.login, portal }); setSaid(`${codesBy ? 'Only the newest code works. ' : ''}${sentText(codesBy, portal)}`); } catch (e) { setProblem(e.message); setLeft(0); }
   };
   const send = async ({ repeat: _r, ...v }) => { await ask('/auth/reset', { ...v, portal }); show('login', 'Password changed, and other devices were signed out. Sign in with your new password.'); };
   const number = (phone || '').replace(/\D/g, '').slice(-10);
-  const help = portal === 'customer' && number.length === 10 && options && !options.mailCodes;
+  const help = portal === 'customer' && number.length === 10 && options && !options.codesBy;
   return <>
     <Back onClick={() => show('forgot')}>Back</Back>
     <h1>Set a new password</h1>

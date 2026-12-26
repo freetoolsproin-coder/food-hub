@@ -174,11 +174,35 @@ test('sales by item and hour', async () => {
   assert.equal(body.payments.reduce((s, p) => s + p.amount, 0), body.totals.sales);
 });
 
+test('a cash entry can be corrected while the drawer is open, and the old one is kept', async () => {
+  const cash = async () => (await api('GET', '/hotel/cash', t.hotel)).body.open;
+  const start = (await cash()).expected;
+  await api('POST', '/hotel/cash/move', t.hotel, { type: 'out', category: 'Milk', amount: 50, note: 'two litres' });
+  const id = (await cash()).movements.at(-1).id;
+  const change = (body, moveId = id, token = t.hotel) => api('PATCH', `/hotel/cash/move/${moveId}`, token, body);
+  assert.equal((await change({ type: 'out', category: 'Milk', amount: 0 })).status, 400);
+  assert.equal((await change({ type: 'out', category: 'Milk', amount: 999999 })).status, 400, 'more than the drawer had');
+  assert.equal((await change({ type: 'out', category: 'Refund', amount: 50 })).status, 400);
+  assert.equal((await change({ type: 'out', category: 'Gas', amount: 80 }, id, t.customer)).status, 403);
+  const { body } = await change({ type: 'out', category: 'Gas', amount: 80, note: '' });
+  assert.equal(body.expected, start - 80);
+  assert.deepEqual([body.movements.at(-1).category, body.movements.at(-1).edits.map((e) => [e.category, e.amount, e.note])], ['Gas', [['Milk', 50, 'two litres']]]);
+  await change({ type: 'out', category: 'Gas', amount: 80, note: '' });
+  assert.equal((await cash()).movements.at(-1).edits.length, 1, 'saving without a change records nothing');
+  assert.ok((await api('GET', '/admin/audit', t.admin)).body.some((a) => a.action === 'Cash entry changed' && a.detail.includes('Milk out ₹50')));
+  const refund = (await cash()).movements.find((m) => m.category === 'Refund');
+  assert.equal((await change({ type: 'out', category: 'Other', amount: 1 }, refund.id)).status, 409, 'made by the app');
+  assert.equal((await change({ type: 'in', category: 'Other', amount: 80 })).body.expected, start + 80);
+  await api('POST', '/hotel/cash/move', t.hotel, { type: 'out', category: 'Other', amount: 80 });
+  t.oldMove = id;
+});
+
 test('closing the drawer needs a note when it does not match', async () => {
   await api('POST', '/hotel/cash/move', t.hotel, { type: 'out', category: 'Milk', amount: 95 });
   assert.equal((await api('POST', '/hotel/cash/close', t.hotel, { notes: { 500: 2, 100: 2 } })).status, 400);
   const { body } = await api('POST', '/hotel/cash/close', t.hotel, { notes: { 500: 2, 100: 2 }, note: 'gave change' });
   assert.deepEqual([body.expected, body.counted, body.variance], [1300, 1200, -100]);
+  assert.equal((await api('PATCH', `/hotel/cash/move/${t.oldMove}`, t.hotel, { type: 'out', category: 'Milk', amount: 5 })).status, 409, 'a closed day cannot be changed');
 });
 
 test('super admin: hotels, logins, reset, block, coupons, any hotel', async () => {
@@ -206,6 +230,29 @@ test('super admin: hotels, logins, reset, block, coupons, any hotel', async () =
   const backup = JSON.stringify((await api('GET', '/admin/backup', t.admin)).body);
   assert.equal(/passwordHash|envPin|"sessions"/.test(backup), false);
   assert.ok((await api('GET', '/admin/audit', t.admin)).body.length > 10);
+});
+
+test('a hotel account made on the sign-in page waits for approval', async () => {
+  const ask = (mobile, hotelName = 'Lakshmi Bhavan') => api('POST', '/auth/signup', null, { portal: 'hotel', hotelName, name: 'Gopal Rao', mobile, password: 'counter55x' });
+  assert.ok((await ask('9000000010', '')).body.fields.hotelName);
+  const a = await ask('9000000010');
+  assert.deepEqual([a.status, a.body], [201, { pending: true }], 'no sign-in is given');
+  assert.match((await login('9000000010', 'counter55x', 'hotel')).body.error, /waiting for approval/);
+  assert.equal((await ask('9000000010')).status, 409);
+  await ask('9000000011');
+  const [second, first] = (await api('GET', '/admin/users?role=hotel', t.admin)).body.filter((u) => u.pending);
+  const answer = (u, what, body, token = t.admin) => api('POST', `/admin/users/${u.id}/${what}`, token, body);
+  assert.equal((await answer(first, 'approve', { newHotel: true }, t.hotel)).status, 403, 'hotels cannot approve');
+  assert.equal((await answer(first, 'approve', {})).status, 400);
+  const done = await answer(first, 'approve', { newHotel: true });
+  assert.equal(done.body.hotelName, 'Lakshmi Bhavan');
+  assert.equal((await answer(first, 'approve', { newHotel: true })).status, 409);
+  const s = await login('9000000010', 'counter55x', 'hotel');
+  assert.equal(s.body.user.hotelId, done.body.hotelId);
+  assert.deepEqual((await api('GET', '/hotel/bills', s.body.token)).body.bills, [], 'sees only the new hotel');
+  assert.equal((await api('GET', '/restaurants')).body.some((h) => h.id === done.body.hotelId), false, 'hidden from customers until it has a dish');
+  assert.equal((await answer(second, 'reject', {})).status, 200);
+  assert.equal((await login('9000000011', 'counter55x', 'hotel')).status, 401);
 });
 
 test('forgot password: code and new password, and strangers learn nothing', async () => {

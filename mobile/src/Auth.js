@@ -28,9 +28,10 @@ export default function Auth({ hotel, options, onSignedIn }) {
   }
   async function askCode() {
     const { mobile, email } = readLoginName(v.login);
-    const { mail } = await request('/auth/forgot', { body: { mobile, email, portal: 'customer' } });
+    const { codesBy } = await request('/auth/forgot', { body: { mobile, email, portal: 'customer' } });
     setLeft(45);
-    return mail ? 'If this login has an email, a 6-digit code is on its way to it. Look in spam too. It works for 15 minutes.' : 'Request sent. The hotel will send a 6-digit code to your registered mobile number by WhatsApp or a call.';
+    if (codesBy === 'whatsapp') return 'If this login exists, a 6-digit code is on its way to its mobile number on WhatsApp. It works for 15 minutes.';
+    return codesBy === 'email' ? 'If this login has an email, a 6-digit code is on its way to it. Look in spam too. It works for 15 minutes.' : 'Request sent. The hotel will send a 6-digit code to your registered mobile number by WhatsApp or a call.';
   }
   async function submit() {
     const found = check(); setErrors(found); setBad('');
@@ -52,7 +53,7 @@ export default function Auth({ hotel, options, onSignedIn }) {
   const number = (hotel?.phone || '').replace(/\D/g, '').slice(-10);
   return <Screen><Card>
     <Txt h1>{title[mode]}</Txt><Notice info>{note}</Notice>
-    {mode === 'reset' && number.length === 10 && !options?.mailCodes && <Btn kind="ghost" icon="logo-whatsapp" title="Message the hotel" onPress={() => Linking.openURL(`https://wa.me/91${number}?text=${encodeURIComponent('Hello, I asked for a password reset code. Please send it to my registered number.')}`)} />}
+    {mode === 'reset' && number.length === 10 && !options?.codesBy && <Btn kind="ghost" icon="logo-whatsapp" title="Message the hotel" onPress={() => Linking.openURL(`https://wa.me/91${number}?text=${encodeURIComponent('Hello, I asked for a password reset code. Please send it to my registered number.')}`)} />}
     {mode === 'signup' && <>{field('name', 'Your name', { autoComplete: 'name', autoCapitalize: 'words', maxLength: 100 })}{field('mobile', 'Mobile number', { keyboardType: 'phone-pad', autoComplete: 'tel', maxLength: 16 })}{field('email', 'Email (optional)', { hint: 'Add it to reset a forgotten password yourself.', keyboardType: 'email-address', autoCapitalize: 'none', autoComplete: 'email' })}</>}
     {['login', 'forgot', 'reset'].includes(mode) && field('login', 'Mobile number or email', { autoCapitalize: 'none', autoComplete: 'username', autoCorrect: false })}
     {mode === 'reset' && field('code', '6-digit code', { keyboardType: 'number-pad', autoComplete: 'sms-otp', maxLength: 6 })}
