@@ -81,6 +81,8 @@ Put these in `server/.env` on the computer, or in Vercel > Settings > Environmen
 
 **Reset codes by email, free with Gmail:** turn on 2-Step Verification for the Google account, make an *app password* (myaccount.google.com/apppasswords), then set `SMTP_HOST=smtp.gmail.com`, `SMTP_USER=<your gmail>` and `SMTP_PASS=<the app password>`. Set `SUPERADMIN_EMAIL` and `HOTEL_EMAIL` so those logins can reset by email too. Resend (`RESEND_API_KEY`, `MAIL_FROM`) also works.
 
+**Customer pages:** on a computer the menu sections are at the left and the cart stays open at the right; on a phone the search and sections stay at the top. Search finds dishes by name or by the item number on the menu card. Signed-in customers see an order in progress and *Order again* on the home page. The look is in `web/src/customer/customer.css`; hotel and admin pages use `web/src/app.css`.
+
 **What customers see under Pay by** (website and Android app):
 
 | Choice | Razorpay connected | Not connected |

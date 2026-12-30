@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Phone, Printer } from 'lucide-react';
-import { Empty, Field, Notice, Stars, dayTime, go, lineDetail, money, time, useLoad } from '../ui.jsx';
+import { Empty, Field, Notice, Stars, dayTime, go, lineDetail, link, money, time, useLoad } from '../ui.jsx';
 import { printReceipt } from '../print.js';
 import { orderReceiptHtml } from '../../../shared/receipt.js';
 import { DONE_STATUSES, ONLINE_STEPS } from '../../../shared/pricing.js';
@@ -8,10 +8,21 @@ import { canPayHotelUpi, dueWord, paidWord } from '../../../shared/payment.js';
 import { upiLink, validateUtr } from '../../../shared/wallet.js';
 import UpiQr from '../UpiQr.jsx';
 
+// How far an order has come, one part for each step.
+export function StepBar({ o }) {
+  const steps = ONLINE_STEPS[o.type]; const at = steps.indexOf(o.status);
+  return <span className="step-bar" role="img" aria-label={`Step ${at + 1} of ${steps.length}: ${o.status}`}>{steps.map((s, i) => <i key={s} className={i < at ? 'done' : i === at ? 'now' : ''} />)}</span>;
+}
+
 export default function Orders({ session, onReorder }) {
   const list = useLoad(() => session.call('/orders'), [session.token], 20000);
-  return <div className="cust-page"><h1>My orders</h1><Notice>{list.error}</Notice>{list.data && !list.data.length && <><Empty title="No orders yet">Your orders and their status will show here.<br /><button className="btn" onClick={() => go('')}>See the menu</button></Empty></>}
-    <div className="orders">{list.data?.map((o) => <article className="panel2" key={o.id}><div className="order-row"><div><b>{o.items.map((i) => `${i.qty} ${i.name}`).join(', ')}</b><span>{dayTime(o.createdAt)}, {o.hotelName}</span></div><b>{money(o.total)}</b></div><div className="row"><span className={`state${DONE_STATUSES.includes(o.status) ? '' : ' live'}`}>{o.status}</span><button className="btn ghost sm" onClick={() => go(`order/${o.id}`)}>{DONE_STATUSES.includes(o.status) ? 'Details' : 'Track order'}</button>{DONE_STATUSES.includes(o.status) && <button className="btn ghost sm" onClick={() => onReorder(o)}>Order again</button>}{['Delivered', 'Picked up'].includes(o.status) && !o.rating && <button className="btn sm" onClick={() => go(`order/${o.id}`)}>Rate</button>}</div></article>)}</div></div>;
+  const active = list.data?.filter((o) => !DONE_STATUSES.includes(o.status)) || []; const past = list.data?.filter((o) => DONE_STATUSES.includes(o.status)) || [];
+  const items = (o) => o.items.map((i) => `${i.qty} ${i.name}`).join(', ');
+  return <main className="cust-page"><h1>Orders</h1><Notice>{list.error}</Notice>
+    {!list.data && !list.error && <div className="skeleton" aria-label="Loading your orders"><i /><i /></div>}
+    {list.data && !list.data.length && <Empty title="No orders yet">Your orders and their status will show here.<br /><button className="btn" onClick={() => go('')}>See the menu</button></Empty>}
+    {active.map((o) => <a className="live" key={o.id} href={link(`order/${o.id}`)}><div><b>{o.status === 'Placed' ? 'Waiting for the hotel to accept' : o.status}</b><span>{items(o)}</span><span>Token {o.token}, {money(o.total)}{o.eta ? `, around ${time(o.eta)}` : ''}</span></div><StepBar o={o} /><strong>Track order</strong></a>)}
+    {past.length > 0 && <section><h2>Past orders</h2><ul className="order-list">{past.map((o) => <li key={o.id}><div><b>{items(o)}</b><span>{dayTime(o.createdAt)}{o.hotelName ? ` from ${o.hotelName}` : ''}</span></div><span className={`state${o.status === 'Cancelled' ? ' off' : ''}`}>{o.status}</span><b className="n">{money(o.total)}</b><div className="acts"><a className="btn ghost sm" href={link(`order/${o.id}`)}>{o.status !== 'Cancelled' && !o.rating ? 'Rate' : 'Details'}</a><button className="btn ghost sm" onClick={() => onReorder(o)}>Order again</button></div></li>)}</ul></section>}</main>;
 }
 
 function Refund({ o, send }) {
@@ -60,13 +71,13 @@ export function TrackOrder({ id, session, onReorder, toast }) {
   const steps = ONLINE_STEPS[o.type]; const at = steps.indexOf(o.status); const finished = DONE_STATUSES.includes(o.status);
   const send = async (path, body, message) => { try { order.set(await session.call(`/orders/${id}/${path}`, { method: 'POST', body })); toast.show(message); } catch (e) { toast.fail(e); order.reload(); } };
   const online = o.paid.find((p) => p.mode === 'Online');
-  return <div className="cust-page track"><p className="token-line">Token {o.token}</p><h1>{wording[o.status]}</h1><Notice>{order.error}</Notice>
+  return <main className="cust-page track"><div className="track-main"><p className="token-line">Token {o.token}</p><h1>{wording[o.status]}</h1><Notice>{order.error}</Notice>
     {o.status === 'Cancelled' ? <><p>{o.cancelReason}</p><Refund o={o} send={send} /></> : !finished && (o.eta ? <p className="lead">{o.type === 'Delivery' ? 'Expected' : 'Ready'} around <b>{dayTime(o.eta)}</b></p> : o.scheduledFor && <p className="lead">You asked for <b>{dayTime(o.scheduledFor)}</b></p>)}
     {o.status !== 'Cancelled' && <ol className="steps">{steps.map((s, i) => { const done = i <= at; const when = o.timeline.find((t) => t.status === s); return <li key={s} className={`${done ? 'done' : ''}${i === at ? ' now' : ''}`} aria-current={i === at ? 'step' : undefined}><i>{done && <Check size={14} />}</i><b>{s}</b><span>{when ? time(when.at) : ''}</span></li>; })}</ol>}
     <div className="row">{o.hotelPhone && <a className="btn ghost" href={`tel:${o.hotelPhone}`}><Phone size={16} /> Call hotel</a>}{o.status === 'Placed' && (sure ? <>{online ? <><p className="full">Where should the {money(online.amount)} go?</p><button className="btn danger" onClick={() => send('cancel', { refundTo: 'wallet' }, 'Order cancelled')}>Cancel, refund to wallet now</button><button className="btn danger" onClick={() => send('cancel', { refundTo: 'source' }, 'Order cancelled')}>Cancel, refund to card or UPI (5 to 7 days)</button></> : <button className="btn danger" onClick={() => send('cancel', {}, 'Order cancelled')}>Yes, cancel order</button>}<button className="btn ghost" onClick={() => setSure(false)}>Keep order</button></> : <button className="btn ghost" onClick={() => setSure(true)}>Cancel order</button>)}{finished && <button className="btn" onClick={() => onReorder(o)}>Order again</button>}</div>
     {o.hotelUpiId && canPayHotelUpi(o) && <PayHotelUpi o={o} call={session.call} onSaved={order.set} toast={toast} />}
     {o.status === 'Placed' && o.payBy === 'UPI' && o.due > 0 && o.hotelUpiId && <p className="tip">You can pay {money(o.due)} by UPI here as soon as the hotel accepts.</p>}
     {['Delivered', 'Picked up'].includes(o.status) && <RateForm key={o.rating?.stars} o={o} send={send} />}
-    <section className="panel2"><div className="panel-head"><h2>Your order</h2><button type="button" className="btn ghost sm" onClick={() => printReceipt('FoodHub order', orderReceiptHtml(o))}><Printer size={16} /> Print order</button></div><table className="table"><tbody>{o.items.map((i, n) => <tr key={n}><td>{i.qty}</td><td>{i.name}{lineDetail(i) && <small>{lineDetail(i)}</small>}</td><td className="n">{money(i.price * i.qty)}</td></tr>)}</tbody></table>{(o.requests.length > 0 || o.note) && <p className="request">{[...o.requests, o.note].filter(Boolean).join(', ')}</p>}
-      <div className="sum">{o.discount > 0 && <p className="good"><span>Coupon {o.coupon}</span><b>−{money(o.discount)}</b></p>}{o.type === 'Delivery' && <p><span>Delivery</span><b>{o.delivery ? money(o.delivery) : 'Free'}</b></p>}{o.tax > 0 && <p><span>GST {o.gstRate}%</span><b>{money(o.tax)}</b></p>}{o.roundOff !== 0 && <p><span>Round off</span><b>{money(o.roundOff)}</b></p>}<p className="grand"><span>Total</span><b>{money(o.total)}</b></p>{o.paid.map((p, n) => <p key={n}><span>Paid {paidWord(p)}</span><b>{money(p.amount)}</b></p>)}{!finished && o.due > 0 && <p><span>To pay by {dueWord(o.payBy)}</span><b>{money(o.due)}</b></p>}{o.cashback > 0 && <p className="good"><span>Cashback added to wallet</span><b>{money(o.cashback)}</b></p>}</div>{o.address && <p className="tip">Deliver to: {o.address}</p>}</section></div>;
+    </div><section className="panel2 receipt"><div className="panel-head"><h2>Your order</h2><button type="button" className="btn ghost sm" onClick={() => printReceipt('FoodHub order', orderReceiptHtml(o))}><Printer size={16} /> Print order</button></div><table className="table"><tbody>{o.items.map((i, n) => <tr key={n}><td>{i.qty}</td><td>{i.name}{lineDetail(i) && <small>{lineDetail(i)}</small>}</td><td className="n">{money(i.price * i.qty)}</td></tr>)}</tbody></table>{(o.requests.length > 0 || o.note) && <p className="request">{[...o.requests, o.note].filter(Boolean).join(', ')}</p>}
+      <div className="sum">{o.discount > 0 && <p className="good"><span>Coupon {o.coupon}</span><b>−{money(o.discount)}</b></p>}{o.type === 'Delivery' && <p><span>Delivery</span><b>{o.delivery ? money(o.delivery) : 'Free'}</b></p>}{o.tax > 0 && <p><span>GST {o.gstRate}%</span><b>{money(o.tax)}</b></p>}{o.roundOff !== 0 && <p><span>Round off</span><b>{money(o.roundOff)}</b></p>}<p className="grand"><span>Total</span><b>{money(o.total)}</b></p>{o.paid.map((p, n) => <p key={n}><span>Paid {paidWord(p)}</span><b>{money(p.amount)}</b></p>)}{!finished && o.due > 0 && <p><span>To pay by {dueWord(o.payBy)}</span><b>{money(o.due)}</b></p>}{o.cashback > 0 && <p className="good"><span>Cashback added to wallet</span><b>{money(o.cashback)}</b></p>}</div>{o.address && <p className="tip">Deliver to: {o.address}</p>}</section></main>;
 }

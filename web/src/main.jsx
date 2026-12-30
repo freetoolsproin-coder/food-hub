@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import './style.css';
 import './app.css';
+import './customer/customer.css';
 import LoginPage, { ChangePassword } from './LoginPage.jsx';
 import CustomerApp from './customer/CustomerApp.jsx';
 import HotelApp from './hotel/HotelApp.jsx';

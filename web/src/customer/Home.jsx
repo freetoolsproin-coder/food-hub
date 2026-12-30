@@ -1,72 +1,53 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Heart, Minus, Plus, Search, Star, Truck, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Bike, Clock, Heart, Leaf, RotateCcw, Search, Star, X } from 'lucide-react';
+import Kolam from '../Kolam.jsx';
 import SafeImage from '../SafeImage.jsx';
-import { Empty, VegMark, go, greeting, link, money, plural } from '../ui.jsx';
+import { Empty, dayTime, go, greeting, link, money, plural, useLoad } from '../ui.jsx';
+import { AddButton, Dish, calm, small } from './Dish.jsx';
+import { StepBar } from './Orders.jsx';
 import { searchMenu } from '../../../shared/menu-search.js';
-import { hotelStatus } from '../../../shared/pricing.js';
+import { DONE_STATUSES, hotelStatus, istClock } from '../../../shared/pricing.js';
 
-const small = (url, w) => (url || '').replace('w=800', `w=${w}`);
-const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const favourites0 = ['masala-dosa', 'idly-wada', 'full-meals', 'butter-chutney-dosa', 'idly', 'plate-meals'];
-
-// Up to five dishes with different photos: well-known ones first, then dishes the hotel has labelled.
-function heroDishes(foods) {
-  const list = [...favourites0.map((id) => foods.find((f) => f.id === id)), ...foods.filter((f) => f.tag), ...foods].filter((f) => f?.image && !f.soldOut);
-  const seen = new Set();
-  return list.filter((f) => !seen.has(f.image) && seen.add(f.image)).slice(0, 5);
+// What people usually eat at this time of the day, best known first.
+const byTime = () => { const now = istClock(new Date()); const tiffin = ['masala-dosa', 'idly-wada', 'butter-chutney-dosa', 'idly']; const meals = ['full-meals', 'plate-meals']; return now >= '11:30' && now < '15:30' ? [...meals, ...tiffin] : [...tiffin, ...meals]; };
+function picksOf(foods) {
+  const list = [...byTime().map((id) => foods.find((f) => f.id === id)), ...foods.filter((f) => f.tag), ...foods].filter((f) => f && !f.soldOut);
+  return [...new Set(list)].slice(0, 4);
 }
 
-export function AddButton({ food, n, change, lines }) {
-  if (food.soldOut) return <span className="sold">Sold out</span>;
-  if (!n) return <button className="add-btn" onClick={() => change(food.id, 1)} aria-label={`Add ${food.name}`}>Add <Plus size={16} /></button>;
-  const less = () => change((lines.find((l) => l.key === food.id) || lines.filter((l) => l.food.id === food.id).at(-1)).key, -1);
-  return <div className="step filled"><button aria-label={`One less ${food.name}`} onClick={less}><Minus size={16} /></button><b key={n}>{n}</b><button aria-label={`One more ${food.name}`} onClick={() => change(food.id, 1)}><Plus size={16} /></button></div>;
-}
-
-function Hero({ hotel, hotels, foods, user, q, setQ, matches, qty, change, lines, onHotel, status }) {
-  const dishes = useMemo(() => heroDishes(foods), [foods]);
-  const [at, setAt] = useState(0);
-  const [held, setHeld] = useState(false);
-  const [open, setOpen] = useState(false);
-  const box = useRef(null);
-  const dish = dishes[at % Math.max(1, dishes.length)];
-  useEffect(() => {
-    if (held || dishes.length < 2 || calm()) return undefined;
-    const t = setInterval(() => { if (!document.hidden) setAt((x) => (x + 1) % dishes.length); }, 4500);
-    return () => clearInterval(t);
-  }, [held, dishes.length]);
-  const word = q.trim().toLowerCase();
-  const hits = word ? matches.slice(0, 5) : [];
-  const toMenu = () => { setOpen(false); document.getElementById('menu')?.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth' }); };
+function Hero({ hotel, foods, user, dish, n, change, lines, status }) {
   return (
     <section className="hero">
       <div className="hero-text">
-        <p className="hello">{greeting()}{user ? `, ${user.name.split(' ')[0]}` : ''}</p>
+        <p>{greeting()}{user ? `, ${user.name.split(' ')[0]}` : ''}</p>
         <h1>What will you eat today?</h1>
-        <div className="search" onFocus={() => setOpen(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
-          <form role="search" onSubmit={(e) => { e.preventDefault(); toMenu(); box.current.blur(); }}><Search size={22} /><input ref={box} type="search" value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }} placeholder="Search dishes in this restaurant" aria-label={`Search the menu at ${hotel.name}`} />{q && <button type="button" className="icon" aria-label="Clear search" onClick={() => { setQ(''); box.current.focus(); }}><X size={19} /></button>}<button className="btn">Search</button></form>
-          {open && word && <ul className="hits">{hits.map((f) => <li key={f.id}><button className="hit" onClick={() => go(`dish/${f.id}`)}><SafeImage src={small(f.image, 120)} name={f.name} /><span><b>{f.name}</b><small>{f.category}, {money(f.price)}</small></span></button><AddButton food={f} n={qty(f.id)} change={change} lines={lines} /></li>)}{!hits.length && <li className="none">Nothing matches “{q.trim()}”. Try dosa, idly or rice.</li>}</ul>}
-        </div>
-        <ul className="facts"><li><Clock size={18} /> {hotel.prepMinutes} to {hotel.prepMinutes + 10} min</li><li><Truck size={18} /> {hotel.fee ? `${money(hotel.fee)} delivery` : 'Free delivery'}</li>{foods.length > 0 && foods.every((f) => f.veg) && <li><VegMark /> Pure veg</li>}{hotel.rating && <li><Star size={18} fill="currentColor" /> {hotel.rating} of 5{hotel.ratingCount > 0 && ` (${plural(hotel.ratingCount, 'rating')})`}</li>}</ul>
-        {!status.open && <p className="closed">{status.reason}.{!status.paused && ' You can still order for later.'}</p>}
-        {hotels.length > 1 && <label className="branch">Branch <select value={hotel.id} onChange={(e) => onHotel(e.target.value)}>{hotels.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}</select></label>}
+        <ul className="facts"><li><Clock size={18} /> Ready in {hotel.prepMinutes} to {hotel.prepMinutes + 10} min</li><li><Bike size={18} /> {hotel.fee ? `${money(hotel.fee)} delivery` : 'Free delivery'}</li>{foods.length > 0 && foods.every((f) => f.veg) && <li><Leaf size={18} /> Pure veg</li>}{hotel.rating && <li><Star size={18} fill="currentColor" /> {hotel.rating} of 5{hotel.ratingCount > 0 && ` (${plural(hotel.ratingCount, 'rating')})`}</li>}</ul>
+        {!status.open && <p className="closed">{status.paused ? `${status.reason}.` : 'Closed now, but you can order for later.'}</p>}
       </div>
-      {dish && <div className="hero-dish" onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
-        <button className="plate" key={dish.id} onClick={() => go(`dish/${dish.id}`)} aria-label={`See ${dish.name}`}><SafeImage src={dish.image} name={dish.name} /></button>
-        <div className="bowls" role="group" aria-label="Choose a dish to see">{dishes.map((d, i) => <button key={d.id} style={{ '--i': i - (dishes.length - 1) / 2 }} aria-pressed={d === dish} aria-label={d.name} onClick={() => setAt(i)}><SafeImage src={small(d.image, 200)} name={d.name} /></button>)}</div>
-        <div className="dish-tag" key={`${dish.id}-tag`}><span><b>{dish.name}</b><small>{money(dish.price)}</small></span><AddButton food={dish} n={qty(dish.id)} change={change} lines={lines} /></div>
-      </div>}
+      {dish && <div className="hero-dish"><div className="plate-spot"><Kolam /><button className="plate" onClick={() => go(`dish/${dish.id}`)} aria-label={`See ${dish.name}`}><SafeImage src={dish.image} name={dish.name} /></button></div>
+        <div className="hero-buy"><span><b>{dish.name}</b>{money(dish.price)}</span><AddButton food={dish} n={n} change={change} lines={lines} /></div></div>}
     </section>
   );
 }
 
-export default function Home({ hotel, hotels, foods, lines, change, favourite, favourites, onHotel, user, options }) {
+// The order that is being cooked or delivered now, so nobody has to look for it.
+const LiveOrder = ({ o }) => <a className="live" href={link(`order/${o.id}`)}><div><b>{o.status === 'Placed' ? 'Waiting for the hotel to accept' : o.status}</b><span>Token {o.token}, {money(o.total)}{o.eta ? `, around ${dayTime(o.eta).split(', ')[1]}` : ''}</span></div><StepBar o={o} /><strong>Track order</strong></a>;
+
+export default function Home({ hotel, hotels, foods, lines, change, favourite, favourites, onHotel, session, options, side, jump, onReorder }) {
+  const { user } = session;
   const w = options?.wallet;
   const best = w?.enabled && hotel.acceptsWallet && (w.firstBonus ? [w.firstAmount, w.firstBonus, 'on your first top-up'] : w.tiers[0] && [w.tiers[0].amount, w.tiers[0].bonus, 'in your wallet']);
+  const orders = useLoad(async () => (user ? session.call('/orders') : []), [user?.id], 30000).data || [];
+  const live = orders.filter((o) => !DONE_STATUSES.includes(o.status));
+  const again = useMemo(() => {
+    const seen = new Set();
+    return orders.filter((o) => ['Delivered', 'Picked up'].includes(o.status) && o.hotelId === hotel.id).filter((o) => { const key = o.items.map((i) => `${i.qty}${i.id}`).sort().join(); return !seen.has(key) && seen.add(key); }).slice(0, 3);
+  }, [orders, hotel.id]);
   const [q, setQ] = useState('');
   const [onlyFav, setOnlyFav] = useState(false);
   const [here, setHere] = useState('');
-  const chips = useRef(null);
+  const box = useRef(null); const chips = useRef(null);
   const word = q.trim();
   const matches = useMemo(() => searchMenu(foods, q), [foods, q]);
   const sections = useMemo(() => {
@@ -74,35 +55,57 @@ export default function Home({ hotel, hotels, foods, lines, change, favourite, f
     for (const f of matches) if (!onlyFav || favourites.includes(f.id)) m.set(f.category, [...(m.get(f.category) || []), f]);
     return [...m];
   }, [matches, onlyFav, favourites]);
-  // Many dishes share one stock photo, so each section shows its photo once. A dish gets its own
-  // picture in the list only when no other dish uses the same one.
-  const uses = useMemo(() => foods.reduce((m, f) => m.set(f.image, (m.get(f.image) || 0) + 1), new Map()), [foods]);
+  const picks = useMemo(() => picksOf(foods), [foods]);
   const cover = (category) => foods.find((f) => f.category === category && f.image)?.image;
   const qty = (id) => lines.filter((l) => l.food.id === id).reduce((n, l) => n + l.qty, 0);
-  // Marks the section being read in the row of categories.
+  const browsing = !word && !onlyFav;
+
+  const show = (category) => document.getElementById(`s-${category}`)?.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth' });
+  function search(value) {
+    if (value.trim() && !word) window.scrollTo(0, 0); // the results start at the top
+    setQ(value); setOnlyFav(false);
+  }
+  // "/" goes to the search box from anywhere on the page.
   useEffect(() => {
-    const o = new IntersectionObserver((list) => { const top = list.filter((e) => e.isIntersecting).at(-1); if (top) setHere(top.target.dataset.category); }, { rootMargin: '-25% 0px -65%' });
+    const on = (e) => { if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !document.querySelector('dialog[open]')) { e.preventDefault(); box.current?.focus(); } };
+    window.addEventListener('keydown', on); return () => window.removeEventListener('keydown', on);
+  }, []);
+  useEffect(() => { if (jump) document.getElementById(`s-${jump}`)?.scrollIntoView(); }, [jump]);
+  // Marks the section being read in the list of sections.
+  useEffect(() => {
+    const o = new IntersectionObserver((list) => { const top = list.filter((e) => e.isIntersecting).at(-1); if (top) setHere(top.target.dataset.category); }, { rootMargin: '-22% 0px -68%' });
     document.querySelectorAll('.menu-section').forEach((s) => o.observe(s));
     return () => o.disconnect();
   }, [sections]);
   useEffect(() => { const el = chips.current?.querySelector('[aria-current=true]'); if (el) chips.current.scrollTo({ left: el.offsetLeft - 60, behavior: calm() ? 'auto' : 'smooth' }); }, [here]);
+
+  const jumps = <>
+    {favourites.length > 0 && <button type="button" className="jump" aria-pressed={onlyFav} onClick={() => { setQ(''); setOnlyFav(!onlyFav); window.scrollTo(0, 0); }}><Heart size={17} fill={onlyFav ? 'currentColor' : 'none'} /><span>Favourites</span><small>{foods.filter((f) => favourites.includes(f.id)).length}</small></button>}
+    {sections.map(([c, items]) => <button type="button" className="jump" key={c} aria-current={here === c} onClick={() => show(c)}><span>{c}</span><small>{items.length}</small></button>)}
+  </>;
   return (
     <main className="home">
-      <Hero {...{ hotel, hotels, foods, user, q, matches, qty, change, lines }} setQ={(value) => { setQ(value); setOnlyFav(false); }} onHotel={(id) => { setOnlyFav(false); onHotel(id); }} status={hotelStatus(hotel)} />
-      {best && <a className="offer-strip" href={link('wallet')}><span><b>Pay {money(best[0])}, get {money(best[0] + best[1])} {best[2]}</b>{w.cashbackPercent > 0 && `Plus ${w.cashbackPercent}% cashback when you pay from the wallet`}</span><span>Open wallet</span></a>}
-      <div className="cats" id="menu"><nav ref={chips} aria-label="Menu sections">{favourites.length > 0 && <button className="cat fav-cat" aria-pressed={onlyFav} onClick={() => setOnlyFav(!onlyFav)}><i><Heart size={22} fill={onlyFav ? 'currentColor' : 'none'} /></i>Favourites</button>}{sections.map(([c]) => <button className="cat" key={c} aria-current={here === c} onClick={() => document.getElementById(`s-${c}`)?.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth' })}><i><SafeImage src={small(cover(c), 160)} name={c} /></i>{c}</button>)}</nav></div>
-      <div className="menu">{word && <p role="status">{matches.length} matching {matches.length === 1 ? 'dish' : 'dishes'} at {hotel.name}</p>}{sections.map(([c, items]) => (
-        <section key={c} id={`s-${c}`} className="menu-section" data-category={c}>
-          <div className={`cover${cover(c) ? '' : ' plain'}`}>{cover(c) && <SafeImage src={cover(c)} name={c} loading="lazy" />}<h2>{c}<small>{items.length} {items.length === 1 ? 'item' : 'items'}</small></h2></div>
-          <ul>{items.map((f) => { const n = qty(f.id); const fav = favourites.includes(f.id); return (
-            <li key={f.id} className={`dish${n ? ' in' : ''}${f.soldOut ? ' out' : ''}`}>
-              {f.image && uses.get(f.image) === 1 && <button className="own" onClick={() => go(`dish/${f.id}`)} tabIndex={-1} aria-hidden="true"><SafeImage src={small(f.image, 200)} name={f.name} loading="lazy" /></button>}
-              <div className="dish-text"><button className="dish-name" onClick={() => go(`dish/${f.id}`)}>{!f.veg && <VegMark veg={false} />}{f.name}</button><small>{f.tag ? `${f.tag}. ` : ''}{f.description}</small>{f.ratingCount > 0 && <span className="rated"><Star size={14} fill="currentColor" /> {f.rating} <small>({f.ratingCount})</small></span>}{f.left && <small className="short">Only {f.left} left</small>}</div>
-              <button className="icon heart" aria-label={`${fav ? 'Remove from' : 'Add to'} favourites: ${f.name}`} aria-pressed={fav} onClick={() => favourite(f.id)}><Heart size={19} fill={fav ? 'currentColor' : 'none'} /></button>
-              <div className="dish-buy2"><b>{money(f.price)}</b><AddButton food={f} n={n} change={change} lines={lines} /></div>
-            </li>); })}</ul>
-        </section>))}
-        {!sections.length && <Empty title={word ? `Nothing matches “${word}”` : onlyFav ? 'No favourites here yet' : 'No dishes on the menu yet'}>Try another word.<br /><button className="btn ghost" onClick={() => { setQ(''); setOnlyFav(false); }}>Show the full menu</button></Empty>}
+      <div className="finder">
+        <form role="search" onSubmit={(e) => { e.preventDefault(); box.current.blur(); }}><Search size={21} aria-hidden="true" /><input ref={box} type="search" enterKeyHint="search" value={q} onChange={(e) => search(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { setQ(''); box.current.blur(); } }} placeholder="Search by dish or item number" aria-label={`Search the menu at ${hotel.name}`} />{q ? <button type="button" className="icon" aria-label="Clear search" onClick={() => { setQ(''); box.current.focus(); }}><X size={19} /></button> : <kbd aria-hidden="true">/</kbd>}</form>
+        {hotels.length > 1 && <label className="branch"><span className="sr-only">Branch</span><select value={hotel.id} onChange={(e) => { setOnlyFav(false); onHotel(e.target.value); }}>{hotels.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}</select></label>}
+        <nav className="jumps" ref={chips} aria-label="Menu sections">{jumps}</nav>
+      </div>
+      {side && createPortal(<nav className="side-jumps" aria-label="Menu sections"><h2>Menu sections</h2>{jumps}</nav>, side)}
+
+      {browsing && <>
+        {live.map((o) => <LiveOrder key={o.id} o={o} />)}
+        <Hero {...{ hotel, foods, user, change, lines }} dish={picks[0]} n={picks[0] ? qty(picks[0].id) : 0} status={hotelStatus(hotel)} />
+        {again.length > 0 ? <section className="picks"><h2>Order again</h2><ul>{again.map((o) => <li key={o.id}><div><b>{o.items.map((i) => `${i.qty} ${i.name}`).join(', ')}</b><span>{money(o.total)} on {dayTime(o.createdAt).split(', ')[0]}</span></div><button type="button" className="btn ghost sm" onClick={() => onReorder(o)}><RotateCcw size={16} /> Add to cart</button></li>)}</ul></section>
+          : picks.length > 1 && <section className="picks"><h2>Good to start with</h2><ul>{picks.slice(1).map((f) => <li key={f.id}><button type="button" className="picks-open" onClick={() => go(`dish/${f.id}`)}><SafeImage src={small(f.image, 160)} name={f.name} /><span><b>{f.name}</b><span>{money(f.price)}</span></span></button><AddButton food={f} n={qty(f.id)} change={change} lines={lines} /></li>)}</ul></section>}
+        {best && <a className="offer-strip" href={link('wallet')}><span><b>Pay {money(best[0])}, get {money(best[0] + best[1])} {best[2]}</b>{w.cashbackPercent > 0 && ` Plus ${w.cashbackPercent}% cashback when you pay from the wallet.`}</span><strong>Open wallet</strong></a>}
+      </>}
+
+      <div className="menu">
+        {!browsing && <p className="found" role="status">{onlyFav ? 'Your favourites' : `${plural(matches.length, 'dish').replace('dishs', 'dishes')} for “${word}”`} <button type="button" className="text" onClick={() => { setQ(''); setOnlyFav(false); }}>Show the full menu</button></p>}
+        {sections.map(([c, items]) => <section key={c} id={`s-${c}`} className="menu-section" data-category={c}>
+          <header>{cover(c) && <SafeImage src={small(cover(c), 160)} name={c} loading="lazy" />}<h2>{c}</h2><span>{items.length} {items.length === 1 ? 'dish' : 'dishes'}</span></header>
+          <ul className="dishes">{items.map((f) => <Dish key={f.id} food={f} n={qty(f.id)} fav={favourites.includes(f.id)} {...{ change, lines, favourite }} />)}</ul></section>)}
+        {!sections.length && <Empty title={word ? `Nothing matches “${word}”` : onlyFav ? 'No favourites here yet' : 'No dishes on the menu yet'}>{word ? 'Try dosa, idly or rice, or the number on the menu card.' : ''}</Empty>}
       </div>
     </main>
   );

@@ -1,190 +1,44 @@
 import React, { useEffect, useState } from 'react';
+import { ArrowLeft, Heart, Minus, Plus, Star } from 'lucide-react';
 import SafeImage from './SafeImage.jsx';
-import { ArrowLeft, Check, Clock, Flame, Leaf, Minus, Plus, ShoppingBag, Star, Store, Tag, Truck, UtensilsCrossed } from 'lucide-react';
+import { Empty, VegMark, money } from './ui.jsx';
+import { Dish } from './customer/Dish.jsx';
 import { NOTE_MAX, SPICE_LEVELS, unitPrice } from '../../shared/pricing.js';
 
-// Whole rupees as ₹249, paise as ₹39.90.
-const money = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', Number(n || 0) % 1 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : {});
+export default function ProductDetails({ dishId, foods, lines, loading, change, favourite, favourites, onAddToCart, onCategory, onViewCart }) {
+  const food = foods.find((f) => f.id === dishId);
+  const [picked, setPicked] = useState([]); const [spice, setSpice] = useState(''); const [note, setNote] = useState(''); const [qty, setQty] = useState(1);
+  useEffect(() => { setPicked([]); setSpice(''); setNote(''); setQty(1); }, [dishId]);
+  if (!food) return <main className="cust-page"><Empty title={loading ? 'Loading dish…' : 'This dish is not available'}>{!loading && <>It may be off the menu for now.<br /><button type="button" className="btn" onClick={() => onCategory()}>See the menu</button></>}</Empty></main>;
 
-function VegMark({ veg }) {
-  return <span className={'veg-mark ' + (veg ? 'is-veg' : 'is-nonveg')} title={veg ? 'Vegetarian' : 'Non-vegetarian'} aria-label={veg ? 'Vegetarian' : 'Non-vegetarian'}><i /></span>;
-}
+  const addons = food.addons || [];
+  const each = unitPrice(food, picked);
+  const count = (id) => lines.filter((l) => l.food.id === id).reduce((n, l) => n + l.qty, 0);
+  const inCart = count(food.id);
+  const fav = favourites.includes(food.id);
+  const toggle = (id) => setPicked((now) => (now.includes(id) ? now.filter((x) => x !== id) : [...now, id]));
+  const add = () => { onAddToCart(food.id, { addons: picked, spice, note }, qty); setQty(1); };
+  const more = foods.filter((f) => f.category === food.category && f.restaurantId === food.restaurantId && f.id !== food.id && !f.soldOut).slice(0, 4);
 
-function MiniCard({ food, qty, onOpen, onAdd }) {
-  return (
-    <article className="dish-mini">
-      <button className="dish-mini-open" onClick={() => onOpen(food.id)} aria-label={`View ${food.name}`}>
-        <SafeImage src={food.image} name={food.name} loading="lazy" />
-        <span className="dish-mini-name"><VegMark veg={food.veg} />{food.name}</span>
-      </button>
-      <div className="dish-mini-bottom">
-        <b>{money(food.price)}</b>
-        <button className="add" disabled={food.soldOut} onClick={() => onAdd(food.id, 1)}>{food.soldOut ? 'Sold out' : qty ? `${qty} IN CART` : 'ADD'} <Plus size={13} /></button>
+  return <main className="cust-page dish-page">
+    <button type="button" className="text back-link" onClick={() => onCategory(food.category)}><ArrowLeft size={18} /> {food.category}</button>
+    <article>
+      <div className="dish-photo"><SafeImage src={food.image} alt={food.name} /></div>
+      <div className="dish-info">
+        <header><h1>{food.name}</h1><button type="button" className="icon heart" aria-label={`${fav ? 'Remove from' : 'Add to'} favourites: ${food.name}`} aria-pressed={fav} onClick={() => favourite(food.id)}><Heart size={22} fill={fav ? 'currentColor' : 'none'} /></button></header>
+        <p className="dish-line"><strong>{money(food.price)}</strong><span><VegMark veg={food.veg} /> {food.veg ? 'Veg' : 'Non-veg'}</span><span>Item {food.code}</span>{food.ratingCount > 0 && <span className="rated"><Star size={15} fill="currentColor" /> {food.rating} <small>({food.ratingCount})</small></span>}{food.left && <span className="short">Only {food.left} left</span>}</p>
+        {food.description && <p>{food.description}</p>}
+        {food.ingredients?.length > 0 && <p className="tip">Made with {food.ingredients.join(', ').toLowerCase()}.</p>}
+        {addons.length > 0 && <fieldset><legend>Add extras</legend>{addons.map((a) => <label className="extra" key={a.id}><input type="checkbox" checked={picked.includes(a.id)} onChange={() => toggle(a.id)} /><span>{a.name}</span><b>{a.price ? `+ ${money(a.price)}` : 'Free'}</b></label>)}</fieldset>}
+        {food.spiceOptions && <fieldset><legend>Spice</legend><div className="chips" role="group" aria-label="Spice">{['', ...SPICE_LEVELS].map((level) => <button type="button" key={level || 'regular'} aria-pressed={spice === level} onClick={() => setSpice(level)}>{level || 'Regular'}</button>)}</div></fieldset>}
+        <div className="field"><label htmlFor="dish-note">Note for the kitchen</label><textarea id="dish-note" rows={2} value={note} maxLength={NOTE_MAX} onChange={(e) => setNote(e.target.value)} placeholder="For example, less oil or no onion" /></div>
+        <div className="buy-bar">
+          {inCart > 0 && <p role="status">{inCart} in your cart <button type="button" className="text" onClick={onViewCart}>View cart</button></p>}
+          <div className="step"><button type="button" onClick={() => setQty((n) => Math.max(1, n - 1))} aria-label="One less" disabled={qty === 1}><Minus size={17} /></button><b aria-live="polite">{qty}</b><button type="button" onClick={() => setQty((n) => Math.min(20, n + 1))} aria-label="One more"><Plus size={17} /></button></div>
+          <button type="button" className="btn" onClick={add} disabled={food.soldOut}>{food.soldOut ? 'Sold out' : `Add to cart, ${money(each * qty)}`}</button>
+        </div>
       </div>
     </article>
-  );
-}
-
-export default function ProductDetails({ dishId, foods, restaurants, cart, loading, onUpdateCart, onAddToCart, onOpen, onBack, onViewCart }) {
-  const food = foods.find((f) => f.id === dishId);
-  const [picked, setPicked] = useState([]);
-  const [spice, setSpice] = useState('');
-  const [note, setNote] = useState('');
-  const [qty, setQty] = useState(1);
-  useEffect(() => { window.scrollTo({ top: 0 }); setPicked([]); setSpice(''); setNote(''); setQty(1); }, [dishId]);
-
-  if (!food) {
-    return (
-      <main className="page dish-page">
-        <button className="back" onClick={onBack}><ArrowLeft size={14} /> Back to menu</button>
-        <div className="empty large">
-          <UtensilsCrossed size={42} />
-          <h2>{loading ? 'Loading dish…' : 'This dish is not available'}</h2>
-          {!loading && <p>It may have been removed from the menu or is hidden for now.</p>}
-          {!loading && <button className="primary" onClick={onBack}>Explore menu</button>}
-        </div>
-      </main>
-    );
-  }
-
-  const restaurant = restaurants.find((r) => r.id === food.restaurantId);
-  const addons = food.addons || [];
-  const ingredients = food.ingredients || [];
-  const each = unitPrice(food, picked);
-  // How many of this dish are in the cart across all its customised lines.
-  const inCart = Object.entries(cart).reduce((sum, [key, n]) => sum + (key === food.id || key.startsWith(food.id + '::') ? n : 0), 0);
-  const toggle = (id) => setPicked((current) => (current.includes(id) ? current.filter((x) => x !== id) : [...current, id]));
-  function add() {
-    onAddToCart(food.id, { addons: picked, spice, note }, qty);
-        setQty(1);
-  }
-  const sameRestaurant = foods.filter((f) => f.restaurantId === food.restaurantId && f.id !== food.id).slice(0, 4);
-  const similar = foods.filter((f) => f.category === food.category && f.id !== food.id && f.restaurantId !== food.restaurantId).slice(0, 4);
-  const facts = [
-    ['Item number', food.code],
-    ['Category', food.category],
-    ['Type', food.veg ? 'Vegetarian' : 'Non-vegetarian'],
-    ['Restaurant', restaurant?.name || ''],
-    ['Delivery time', restaurant?.time || '30–40 min'],
-    ['Extras available', addons.length ? `${addons.length} option${addons.length > 1 ? 's' : ''}` : 'None'],
-  ];
-
-  return (
-    <main className="page dish-page">
-      <nav className="dish-crumbs" aria-label="Breadcrumb">
-        <button onClick={onBack}>Home</button><span>/</span><button onClick={() => onBack(food.category)}>{food.category}</button><span>/</span><b>{food.name}</b>
-      </nav>
-
-      <section className="dish-hero">
-        <div className="dish-photo">
-          <SafeImage src={food.image} alt={food.name} />
-          {food.tag && <span className="tag">{food.tag}</span>}
-        </div>
-
-        <div className="dish-summary">
-          <div className="dish-badges">
-            <span className={'dish-pill ' + (food.veg ? 'veg' : 'nonveg')}><VegMark veg={food.veg} /> {food.veg ? 'Veg' : 'Non-veg'}</span>
-            <span className="dish-pill"><Tag size={12} /> {food.category}</span>
-          </div>
-          <h1>{food.name}</h1>
-          <div className="dish-meta">
-            {food.rating ? <span className="rating"><Star size={13} fill="currentColor" /> {food.rating} ({food.ratingCount || 1})</span> : <span className="rating">New</span>}
-            {restaurant && <span><Store size={14} /> {restaurant.name}</span>}
-            {restaurant?.time && <span><Clock size={14} /> {restaurant.time}</span>}
-          </div>
-          <p className="dish-desc">{food.description || 'Freshly prepared to order in our kitchen.'}</p>
-
-          {ingredients.length > 0 && (
-            <div className="dish-ingredients">
-              <h3><Leaf size={15} /> Ingredients</h3>
-              <ul>{ingredients.map((item) => <li key={item}>{item}</li>)}</ul>
-            </div>
-          )}
-
-          <div className="dish-custom">
-            <h3>Customise your order</h3>
-            {addons.length > 0 && (
-              <fieldset>
-                <legend>Extras <small>optional</small></legend>
-                {addons.map((a) => (
-                  <label key={a.id} className={'dish-option' + (picked.includes(a.id) ? ' on' : '')}>
-                    <input type="checkbox" checked={picked.includes(a.id)} onChange={() => toggle(a.id)} />
-                    <span className="box">{picked.includes(a.id) && <Check size={12} />}</span>
-                    <span className="name">{a.name}</span>
-                    <span className="price">{a.price ? `+ ${money(a.price)}` : 'Free'}</span>
-                  </label>
-                ))}
-              </fieldset>
-            )}
-            {food.spiceOptions && (
-              <fieldset>
-                <legend><Flame size={14} /> Spice level <small>optional</small></legend>
-                <div className="dish-spice" role="radiogroup" aria-label="Spice level">
-                  {['', ...SPICE_LEVELS].map((level) => (
-                    <button type="button" key={level || 'regular'} role="radio" aria-checked={spice === level} className={spice === level ? 'on' : ''} onClick={() => setSpice(level)}>{level || 'Regular'}</button>
-                  ))}
-                </div>
-              </fieldset>
-            )}
-            <label className="dish-note">Cooking instructions <small>optional</small>
-              <textarea value={note} maxLength={NOTE_MAX} onChange={(e) => setNote(e.target.value)} placeholder="e.g. less oil, no onion, pack the gravy separately" />
-              <span className="count">{note.length}/{NOTE_MAX}</span>
-            </label>
-          </div>
-
-          <div className="dish-buy">
-            <div>
-              <small>{picked.length ? `${money(food.price)} + extras` : 'Price'}</small>
-              <b className="dish-price">{money(each * qty)}</b>
-              <small>{qty > 1 ? `${money(each)} each` : food.left ? `Only ${food.left} left` : ''}</small>
-            </div>
-            <div className="dish-actions">
-              <div className="qty big">
-                <button onClick={() => setQty((n) => Math.max(1, n - 1))} aria-label="One less" disabled={qty === 1}><Minus size={16} /></button>
-                <b aria-live="polite">{qty}</b>
-                <button onClick={() => setQty((n) => Math.min(20, n + 1))} aria-label="One more"><Plus size={16} /></button>
-              </div>
-              <button className="primary" onClick={add} disabled={food.soldOut}>{food.soldOut ? 'Sold out' : <>Add to cart <Plus size={16} /></>}</button>
-            </div>
-            {inCart > 0 && (
-              <div className="dish-incart" role="status">
-                <span><Check size={14} /> {`${inCart} in your cart`}</span>
-                <button className="link-btn" onClick={onViewCart}><ShoppingBag size={14} /> View cart</button>
-              </div>
-            )}
-          </div>
-
-          {restaurant && (
-            <div className="dish-restaurant">
-              <SafeImage src={restaurant.image} name={restaurant.name} />
-              <div>
-                <b>{restaurant.name}</b>
-                <small>{restaurant.cuisine}</small>
-                <small><Truck size={13} /> {money(restaurant.fee)} delivery{restaurant.offer ? <> · <em>{restaurant.offer}</em></> : null}</small>
-              </div>
-              {restaurant.rating ? <span className="rating"><Star size={12} fill="currentColor" /> {restaurant.rating}</span> : <span className="rating">Pure veg</span>}
-            </div>
-          )}
-        </div>
-      </section>
-
-      <section className="panel dish-facts">
-        <h2>Dish details</h2>
-        <dl>{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-      </section>
-
-      {sameRestaurant.length > 0 && (
-        <section className="dish-more">
-          <h2>More from {restaurant?.name || 'this restaurant'}</h2>
-          <div className="dish-mini-grid">{sameRestaurant.map((f) => <MiniCard key={f.id} food={f} qty={cart[f.id]} onOpen={onOpen} onAdd={onUpdateCart} />)}</div>
-        </section>
-      )}
-      {similar.length > 0 && (
-        <section className="dish-more">
-          <h2>You may also like</h2>
-          <div className="dish-mini-grid">{similar.map((f) => <MiniCard key={f.id} food={f} qty={cart[f.id]} onOpen={onOpen} onAdd={onUpdateCart} />)}</div>
-        </section>
-      )}
-    </main>
-  );
+    {more.length > 0 && <section><h2>More in {food.category}</h2><ul className="dishes">{more.map((f) => <Dish key={f.id} food={f} n={count(f.id)} fav={favourites.includes(f.id)} {...{ change, lines, favourite }} />)}</ul></section>}
+  </main>;
 }

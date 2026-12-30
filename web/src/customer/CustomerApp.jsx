@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ClipboardList, House, Printer, ShoppingBag, UserRound, WalletMinimal } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ClipboardList, Printer, ShoppingBag, UserRound, UtensilsCrossed, WalletMinimal } from 'lucide-react';
 import { apiRequest } from '../auth.js';
 import { Dialog, Empty, Notice, go, link, money, plural, useLoad, useToast } from '../ui.jsx';
 import LoginPage from '../LoginPage.jsx';
@@ -7,10 +7,11 @@ import ProductDetails from '../ProductDetails.jsx';
 import PrinterSettings from '../PrinterSettings.jsx';
 import Home from './Home.jsx';
 import CartPage from './CartPage.jsx';
+import CartPanel from './CartPanel.jsx';
 import Orders, { TrackOrder } from './Orders.jsx';
 import Account from './Account.jsx';
 import WalletPage from './WalletPage.jsx';
-import { hotelStatus, lineKey, parseLineKey, unitPrice } from '../../../shared/pricing.js';
+import { clock12, hotelStatus, lineKey, parseLineKey, unitPrice } from '../../../shared/pricing.js';
 
 const emptyCart = { hotelId: '', lines: {}, coupon: '', requests: [], note: '' };
 const readCart = () => { try { return { ...emptyCart, ...JSON.parse(localStorage.getItem('fh-cart2')) }; } catch { return emptyCart; } };
@@ -32,7 +33,16 @@ export default function CustomerApp({ session, path }) {
   const hotel = hotels.find((h) => h.id === chosen) || hotels[0];
   const mine = useMemo(() => foods.filter((f) => f.restaurantId === hotel?.id), [foods, hotel?.id]);
   useEffect(() => { document.title = hotel ? `${hotel.name}: order online` : 'FoodHub'; }, [hotel?.name]);
-  useEffect(() => { window.scrollTo(0, 0); }, [path.join('/')]);
+  const view = path[0] || 'menu';
+  // Every page starts at the top, but the menu comes back to where the customer left it.
+  const menuAt = useRef(0); const [jump, setJump] = useState(''); const [side, setSide] = useState(null);
+  useLayoutEffect(() => {
+    if (view !== 'menu') { window.scrollTo(0, 0); return undefined; }
+    if (!jump) window.scrollTo(0, menuAt.current);
+    const keep = () => { menuAt.current = window.scrollY; };
+    window.addEventListener('scroll', keep, { passive: true });
+    return () => { window.removeEventListener('scroll', keep); setJump(''); };
+  }, [path.join('/')]); // eslint-disable-line
   const favourites = session.user?.favourites || [];
 
   const cartHotel = hotels.find((h) => h.id === cart.hotelId);
@@ -72,30 +82,36 @@ export default function CustomerApp({ session, path }) {
     go('cart');
   }
 
-  const view = path[0] || 'menu';
   const needsLogin = ['login', 'signup', 'forgot', 'reset', 'orders', 'order', 'account', 'wallet'].includes(view) || view === 'checkout';
   let page;
   if (!session.user && needsLogin && !session.token) return <LoginPage key={view} portal="customer" brand={hotel?.name} phone={hotel?.phone} start={['signup', 'forgot', 'reset'].includes(view) ? view : 'login'} message={session.message || (view === 'checkout' ? 'Sign in to continue to payment. Your cart is saved.' : '')} onBack={view === 'checkout' ? () => go('cart') : undefined} onSignedIn={(r) => { session.signedIn(r); if (['login', 'signup', 'forgot', 'reset'].includes(view)) go(count ? 'cart' : ''); if (view === 'checkout') go('cart'); }} />;
-  else if (menu.loading && !menu.data) page = <div className="skeleton home-wait" aria-label="Loading the menu"><i /><i /><i /><i /></div>;
+  else if (menu.loading && !menu.data) page = <div className="skeleton" aria-label="Loading the menu"><i /><i /><i /><i /></div>;
   else if (!hotel) page = <div className="cust-page"><Empty title={menu.error ? 'The menu could not load' : 'No hotel is open for orders'}>{menu.error}</Empty><button className="btn" onClick={menu.reload}>Try again</button></div>;
   else if (view === 'cart' || view === 'checkout') page = <CartPage {...{ session, cart, setCart, lines, subtotal, change, toast, options, checkoutDraft, setCheckoutDraft }} hotel={cartHotel || hotel} onPlaced={(o) => { setCart(emptyCart); setCheckoutDraft({}); menu.reload(); go(`order/${o.id}`); }} onMenuChanged={menu.reload} />;
   else if (view === 'wallet') page = session.user ? <WalletPage session={session} hotel={hotel} toast={toast} /> : <div className="cust-page"><p>Opening…</p></div>;
   else if (view === 'orders') page = <Orders session={session} onReorder={reorder} />;
   else if (view === 'order') page = <TrackOrder key={path[1]} id={path[1]} session={session} onReorder={reorder} toast={toast} />;
   else if (['account', 'login', 'signup', 'forgot', 'reset'].includes(view)) page = session.user ? <Account session={session} toast={toast} /> : <div className="cust-page"><p>Opening…</p></div>;
-  else if (view === 'dish') page = <ProductDetails dishId={path[1]} foods={foods} restaurants={hotels} cart={cart.lines} loading={menu.loading} onUpdateCart={change} onAddToCart={(id, options, qty) => change(lineKey(id, options), qty)} onOpen={(id) => go(`dish/${id}`)} onBack={() => go('')} onViewCart={() => go('cart')} />;
-  else page = <Home {...{ hotel, hotels, foods: mine, lines, change, favourite, favourites, options }} user={session.user} onHotel={(id) => { setChosen(id); try { localStorage.setItem('fh-hotel', id); } catch { /* private window */ } }} />;
+  else if (view === 'dish') page = <ProductDetails dishId={path[1]} loading={menu.loading} {...{ foods, lines, change, favourite, favourites }} onAddToCart={(id, choices, qty) => change(lineKey(id, choices), qty)} onCategory={(category = '') => { if (!menuAt.current) setJump(category); go(''); }} onViewCart={() => go('cart')} />;
+  else page = <Home {...{ hotel, hotels, foods: mine, lines, change, favourite, favourites, options, session, side, jump }} onReorder={reorder} onHotel={(id) => { setChosen(id); try { localStorage.setItem('fh-hotel', id); } catch { /* private window */ } }} />;
 
   const status = hotelStatus(hotel);
-  const tabs = [[link(''), 'Menu', House, ['menu', 'dish']], [link('orders'), 'Orders', ClipboardList, ['orders', 'order']], [link('wallet'), 'Wallet', WalletMinimal, ['wallet']], [link('cart'), 'Cart', ShoppingBag, ['cart', 'checkout']], [session.user ? link('account') : link('login'), session.user ? session.user.name.split(' ')[0] : 'Sign in', UserRound, ['account']]];
+  const tabs = [[link(''), 'Menu', UtensilsCrossed, ['menu', 'dish']], [link('orders'), 'Orders', ClipboardList, ['orders', 'order']], [link('wallet'), 'Wallet', WalletMinimal, ['wallet']], [link('cart'), 'Cart', ShoppingBag, ['cart', 'checkout']], [session.user ? link('account') : link('login'), session.user ? 'Account' : 'Sign in', UserRound, ['account']]];
   const links = tabs.map(([href, label, Icon, views]) => <a key={href} href={href} aria-current={views.includes(view) ? 'page' : undefined}><i><Icon size={21} />{label === 'Cart' && count > 0 && <em key={count}>{count}</em>}</i><span>{label}</span></a>);
+  const brand = <a className="cust-brand" href={link('')}><b>{hotel?.name || 'FoodHub'}</b>{hotel && <span className={status.open ? 'open' : ''}>{status.open ? `Open until ${clock12(hotel.closeTime)}` : `${status.paused ? '' : 'Closed now. '}${status.reason}`}</span>}</a>;
+  const withCart = Boolean(hotel) && ['menu', 'dish'].includes(view);
   return (
-    <div className="cust theme-user">
-      <header className="cust-top"><a className="cust-brand" href={link('')}><b>{hotel?.name || 'FoodHub'}</b>{hotel && <span className={status.open ? 'open' : ''}>{status.open ? 'Open now' : status.reason}</span>}</a><nav aria-label="Your pages">{links}</nav></header>
-      {menu.error && menu.data && <Notice>{menu.error}</Notice>}
-      <div className="view" key={view}>{page}</div>
+    <div className={`cust theme-user${withCart ? ' with-cart' : ''}`}>
+      <aside className="cust-side">{brand}<nav aria-label="Your pages">{links}</nav><div className="side-slot" ref={setSide} />
+        <button type="button" className="text" onClick={() => setPrinter(true)}><Printer size={17} /> Printer settings</button></aside>
+      <header className="cust-top">{brand}</header>
+      <div className="cust-main">
+        {menu.error && menu.data && <Notice>{menu.error}</Notice>}
+        <div className="view" key={view}>{page}</div>
+        <footer className="cust-foot"><button type="button" className="text" onClick={() => setPrinter(true)}><Printer size={17} /> Printer settings</button></footer>
+      </div>
+      {withCart && <CartPanel {...{ lines, subtotal, change }} hotel={cartHotel || hotel} otherHotel={Boolean(cartHotel) && cartHotel.id !== hotel.id} />}
       {count > 0 && view === 'menu' && <a className="cart-bar" href={link('cart')}><span>{plural(count, 'item')}, {money(subtotal)}</span><b>View cart</b></a>}
-      <footer className="cust-foot"><p>{hotel?.name}</p><button type="button" className="btn ghost" onClick={() => setPrinter(true)}><Printer size={18} /> NGX printer</button></footer>
       {printer && <PrinterSettings onClose={() => setPrinter(false)} />}
       <nav className="mob-nav" aria-label="Your pages">{links}</nav>
       {swap && <Dialog title="Start a new cart?" onClose={() => setSwap(null)}><p>Your cart has items from {cartHotel?.name}. One order can only come from one hotel.</p><button className="btn full" onClick={() => { setCart({ ...emptyCart, hotelId: swap.food.restaurantId, lines: { [swap.key]: swap.by } }); setCheckoutDraft({}); setSwap(null); }}>Empty cart and add {swap.food.name}</button></Dialog>}
