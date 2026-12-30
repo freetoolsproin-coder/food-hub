@@ -23,12 +23,12 @@ export default function WalletPage({ session, hotel, toast }) {
   const r = d.rules; const offer = topUpOffer(amount, r, d.standing);
   const picks = [...new Set([...(d.standing.first && r.firstBonus ? [r.firstAmount] : []), ...r.tiers.map((t) => t.amount)])].sort((a, b) => a - b).slice(0, 6);
   const wrong = !/^\d+$/.test(amount) || Number(amount) < r.minTopup || Number(amount) > r.maxTopup ? `Enter ${money(r.minTopup)} to ${money(r.maxTopup)}, in whole rupees` : '';
-  async function add(upi = false) {
+  async function add(method) {
     if (wrong) { setBad(wrong); return; }
     setBad('');
     if (!d.onlinePayment) { setPaying(true); return; }
     setBusy(true);
-    try { const p = await payOnline({ call, user, purpose: 'topup', amount: Number(amount), hotelId: hotel.id, upi }); toast.show(`${money(p.amount + p.bonus)} added to your wallet`); } catch (e) { toast.fail(e); } finally { setBusy(false); w.reload(); }
+    try { const p = await payOnline({ call, user, purpose: 'topup', amount: Number(amount), hotelId: hotel.id, method }); toast.show(`${money(p.amount + p.bonus)} added to your wallet`); } catch (e) { toast.fail(e); } finally { setBusy(false); w.reload(); }
   }
   return <div className="cust-page wallet-page"><h1>Wallet</h1>
     <section className="purse"><small>You can spend</small><p className="amount">{money(d.total)}</p>
@@ -39,7 +39,7 @@ export default function WalletPage({ session, hotel, toast }) {
         <div className="offers-pick" role="group" aria-label="Amounts">{picks.map((a) => { const o = topUpOffer(a, r, d.standing); return <button type="button" key={a} aria-pressed={Number(amount) === a} onClick={() => { setAmount(String(a)); setBad(''); }}><b>{money(a)}</b><span>{o.bonus ? `Get ${money(o.get)}` : 'No bonus'}</span></button>; })}</div>
         <Field label="Or another amount (₹)" error={bad}><input inputMode="numeric" value={amount} maxLength={5} onChange={(e) => { setAmount(e.target.value.replace(/\D/g, '')); setBad(''); }} /></Field>
         {!wrong && <p className="gets"><span>You get{offer.bonus > 0 && <small>{offer.why}: {money(offer.bonus)} extra, use within {r.bonusDays} days</small>}{offer.capped && <small>You have reached this month’s bonus limit of {money(r.bonusMonthCap)}</small>}</span><b>{money(offer.get)}</b></p>}
-        <button className="btn pay full" disabled={busy} onClick={() => add()}>{busy ? 'Please wait…' : `Add ${wrong ? 'money' : money(amount)}`}</button>{d.onlinePayment && <button type="button" className="btn ghost full" disabled={busy || Boolean(wrong)} onClick={() => add(true)}>Add money by UPI app or QR</button>}</>}
+        <button className="btn pay full" disabled={busy} onClick={() => add()}>{busy ? 'Please wait…' : `Add ${wrong ? 'money' : money(amount)}`}</button>{d.onlinePayment && <button type="button" className="btn ghost full" disabled={busy || Boolean(wrong)} onClick={() => add('UPI')}>Add money by UPI app or QR</button>}</>}
       {d.pending.map((t) => <div className="notice info" key={t.id}>{t.status === 'pending' ? <><b>{money(t.amount)} waiting.</b> {t.method === 'UPI' ? 'The hotel is checking your UPI payment.' : 'Pay the cash at the counter to get it.'} <button type="button" className="text" onClick={() => call(`/wallet/topups/${t.id}/withdraw`, { method: 'POST', body: {} }).then(w.reload, toast.fail)}>Cancel request</button></> : <><b>{money(t.amount)} not added.</b> {t.reason}</>}</div>)}</section>
     <section className="panel2"><h2>Your benefits</h2>
       <p><b>{d.level.name} customer.</b> {plural(d.standing.orders, 'order')} in the last 30 days.{d.level.extra > 0 && ` You get ${d.level.extra}% extra on every top-up offer.`}</p>

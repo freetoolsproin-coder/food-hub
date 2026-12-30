@@ -1,7 +1,7 @@
 // Opens the Razorpay payment window and waits for the result. The card or UPI details never pass
 // through our pages or server.
 import { requestId } from './auth.js';
-import { confirmCheckoutPayment, upiCheckout } from '../../shared/payment.js';
+import { checkoutFor, confirmCheckoutPayment } from '../../shared/payment.js';
 
 let loading;
 const loadCheckout = () => (loading ??= new Promise((resolve, reject) => {
@@ -10,14 +10,15 @@ const loadCheckout = () => (loading ??= new Promise((resolve, reject) => {
   document.head.append(s);
 }));
 
-export async function payOnline({ call, user, purpose, amount, hotelId, upi = false }) {
+// method: 'UPI' or 'Card' opens that one; without it the customer sees every method.
+export async function payOnline({ call, user, purpose, amount, hotelId, method }) {
   await loadCheckout();
   const p = await call('/payments', { body: { purpose, amount, hotelId } });
   return confirmCheckoutPayment(call, p.id, () => new Promise((resolve, reject) => {
     new window.Razorpay({
       key: p.key, order_id: p.gatewayOrderId, amount: Math.round(p.amount * 100), currency: 'INR', name: p.name,
       description: purpose === 'topup' ? 'Add money to wallet' : 'Food order', prefill: { name: user.name, contact: `+91${user.mobile}`, email: user.email || undefined }, theme: { color: '#8f1d30' },
-      ...(upi ? { config: upiCheckout } : {}),
+      ...(method ? { config: checkoutFor[method] } : {}),
       handler: (result) => resolve({ gatewayPaymentId: result.razorpay_payment_id, signature: result.razorpay_signature }),
       modal: { ondismiss: () => reject(new Error('Checkout closed')) },
     }).open();

@@ -26,12 +26,13 @@ export const startPayment = (amount, receipt) => call('/orders', { amount: paise
 export const signatureOk = (orderId, paymentId, signature) => same(sign(`${orderId}|${paymentId}`, process.env.RAZORPAY_KEY_SECRET), signature);
 export const webhookOk = (raw, signature) => Boolean(process.env.RAZORPAY_WEBHOOK_SECRET && signature) && same(sign(raw, process.env.RAZORPAY_WEBHOOK_SECRET), signature);
 
-// The signature only proves who sent it. This asks the gateway itself whether the money was taken.
+// The signature only proves who sent it. This asks the gateway itself whether the money was taken,
+// and gives back its record of the payment, or false.
 export async function capturedPayment(paymentId, orderId, amount) {
   let p = await call(`/payments/${encodeURIComponent(paymentId)}`);
   if (!matches(p, orderId, amount)) return false;
   if (p.status === 'authorized') p = await call(`/payments/${encodeURIComponent(paymentId)}/capture`, { amount: p.amount, currency: 'INR' });
-  return p.id === paymentId && isCaptured(p, orderId, amount);
+  return p.id === paymentId && isCaptured(p, orderId, amount) && p;
 }
 
 export async function findCapturedOrderPayment(orderId, amount) {

@@ -3,6 +3,7 @@ import { Phone, Printer } from 'lucide-react';
 import UpiQr from '../UpiQr.jsx';
 import { Check, Dialog, Empty, Field, Notice, dayTime, lineDetail, money, time, useLoad } from '../ui.jsx';
 import { ONLINE_STEPS } from '../../../shared/pricing.js';
+import { dueWord, paidWord } from '../../../shared/payment.js';
 import { printBill, printKitchen } from './print.js';
 
 const paidOf = (o) => Math.round((o.payments || []).reduce((s, p) => s + p.amount, 0) * 100) / 100;
@@ -34,14 +35,15 @@ export default function OnlineOrders({ call, hotel, refresh, toast }) {
           <ul>{o.items.map((i, n) => <li key={n}><b>{i.qty}</b> <span>{i.name}{lineDetail(i) && <small>{lineDetail(i)}</small>}</span></li>)}</ul>
           {(o.requests.length > 0 || o.note) && <p className="request">{[...o.requests, o.note].filter(Boolean).join(', ')}</p>}
           {o.address && <p className="addr">{o.address}</p>}
-          <p className="meta"><a href={`tel:${o.mobile}`}><Phone size={14} /> {o.mobile}</a>{paidOf(o) > 0 && <span className="paid-note">Paid {money(paidOf(o))}</span>}<span>{dueOf(o) > 0 ? `Collect ${money(dueOf(o))} by ${o.payBy === 'UPI' ? 'UPI' : 'cash'}` : 'Nothing to collect'}</span></p>
+          <p className="meta"><a href={`tel:${o.mobile}`}><Phone size={14} /> {o.mobile}</a>{paidOf(o) > 0 && <span className="paid-note">Paid {money(paidOf(o))} {o.payments.map(paidWord).join(' and ')}</span>}<span>{dueOf(o) > 0 ? `Collect ${money(dueOf(o))} by ${dueWord(o.payBy)}` : 'Nothing to collect'}</span></p>
+          {o.upiRef && dueOf(o) > 0 && <p className="request">Customer says {money(dueOf(o))} is paid by UPI, reference {o.upiRef}. Check it in your UPI app before you hand over the food.</p>}
           {o.status === 'Placed' && <label className="eta">Ready in <input type="number" min="5" max="240" value={eta[o.id] ?? hotel.prepMinutes} onChange={(e) => setEta({ ...eta, [o.id]: e.target.value })} /> minutes</label>}
           <div className="row"><button className="btn" disabled={busy === o.id} onClick={() => (['Delivered', 'Picked up'].includes(next(o)) && dueOf(o) > 0 ? setCollecting(o) : move(o, next(o), { etaMinutes: eta[o.id] ?? hotel.prepMinutes }))}>{actions[next(o)]}</button><button className="btn ghost" onClick={() => printKitchen(o)}><Printer size={15} /> Kitchen slip</button></div>
           <div className="row small"><button className="text" onClick={() => printBill(o, hotel)}>Print bill</button><button className="text danger" onClick={() => setRejecting(o)}>{o.status === 'Placed' ? 'Reject' : 'Cancel order'}</button></div>
         </article>)}
         {!mine.length && <p className="lane-empty">{title === 'New' ? 'New orders ring and appear here.' : 'None'}</p>}</section>; })}</div>
       {list.data?.done.length > 0 && <details className="finished"><summary>Finished in the last 24 hours ({list.data.done.length})</summary><table className="table"><thead><tr><th>Token</th><th>Customer</th><th>Status</th><th>Rating</th><th className="n">Total</th></tr></thead><tbody>{list.data.done.map((o) => <tr key={o.id}><td>{o.token}</td><td>{o.customer}</td><td>{o.status}{o.cancelReason && <small>{o.cancelReason}</small>}</td><td>{o.rating ? `${o.rating.stars} of 5${o.rating.comment ? `: ${o.rating.comment}` : ''}` : ''}</td><td className="n">{money(o.total)}</td></tr>)}</tbody></table></details>}
-      {rejecting && <ReasonDialog title={`Cancel token ${rejecting.token}?`} options={['An item is sold out', 'Too busy right now', 'Address is too far', 'Customer asked to cancel']} text={`The customer sees this reason. Counted items go back into stock.${paidOf(rejecting) ? ` ${money(paidOf(rejecting))} goes back to the customer.` : ''}`} refund={rejecting.payments?.some((p) => p.mode === 'Online') ? [['wallet', 'Wallet, now (customer can still move it to the bank)'], ['source', 'Card or UPI it came from, 5 to 7 days']] : null} action="Cancel order" busy={Boolean(busy)} onClose={() => setRejecting(null)} onSave={(reason, refundTo) => move(rejecting, 'Cancelled', { reason, refundTo })} />}
+      {rejecting && <ReasonDialog title={`Cancel token ${rejecting.token}?`} options={['An item is sold out', 'Too busy right now', 'Address is too far', 'Customer asked to cancel']} text={`The customer sees this reason. Counted items go back into stock.${paidOf(rejecting) ? ` ${money(paidOf(rejecting))} goes back to the customer.` : ''}${rejecting.upiRef ? ` The customer also reported a UPI payment, reference ${rejecting.upiRef}. If it arrived, send it back from your UPI app: this app cannot.` : ''}`} refund={rejecting.payments?.some((p) => p.mode === 'Online') ? [['wallet', 'Wallet, now (customer can still move it to the bank)'], ['source', 'Card or UPI it came from, 5 to 7 days']] : null} action="Cancel order" busy={Boolean(busy)} onClose={() => setRejecting(null)} onSave={(reason, refundTo) => move(rejecting, 'Cancelled', { reason, refundTo })} />}
       {collecting && <CollectPayment order={collecting} hotel={hotel} busy={Boolean(busy)} onClose={() => setCollecting(null)} onCollect={(payment) => move(collecting, next(collecting), { payments: [payment] })} />}
     </>
   );
@@ -58,7 +60,7 @@ function CollectPayment({ order, hotel, busy, onClose, onCollect }) {
       <button type="button" className="btn ghost" disabled={busy} aria-expanded={upi} onClick={() => { setUpi(!upi); setVerified(false); }}>UPI</button>
       <button type="button" className="btn" disabled={busy} onClick={() => onCollect({ mode: 'Card', amount: due })}>Card</button>
     </div>
-    {upi && <><UpiQr hotel={hotel} amount={due} />
+    {upi && <>{order.upiRef ? <p>The customer gave UPI reference <b>{order.upiRef}</b>.</p> : <UpiQr hotel={hotel} amount={due} />}
       <Check label={`I checked that ${money(due)} arrived in the hotel’s UPI account`} checked={verified} onChange={(e) => setVerified(e.target.checked)} />
       <button type="button" className="btn full" disabled={busy || !verified} onClick={() => onCollect({ mode: 'UPI', amount: due })}>Record UPI payment</button></>}
   </Dialog>;

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_WALLET, topUpOffer } from '../../shared/wallet.js';
+import { checkoutFor, payChoices } from '../../shared/payment.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const port = 4581; const SECRET = 'test-secret'; const HOOK = 'hook-secret';
@@ -250,4 +251,55 @@ test('a forgotten password is reset with an emailed code, and other devices are 
   assert.equal((await reset(code, 'a-much-longer-pass-phrase-2026')).status, 200);
   assert.match(sentMail, /Your password was changed/); assert.equal((await api('GET', '/wallet', t.ravi)).status, 401);
   assert.equal((await api('POST', '/auth/login', null, { mobile: '9876501234', password: 'a-much-longer-pass-phrase-2026', portal: 'customer' })).status, 200);
+});
+
+test('checkout offers cash, UPI and card, and opens Razorpay on the chosen one', () => {
+  const at = (x) => payChoices({ type: 'Delivery', amount: '₹260', onlinePayment: false, upiId: '', ...x });
+  assert.deepEqual(at().map((c) => c.id), ['Cash', 'UPI', 'Card']);
+  assert.deepEqual(at().map((c) => Boolean(c.off)), [false, false, true], 'no card at the door without online payment');
+  assert.ok(at({ type: 'Pickup' }).every((c) => !c.off && !c.now));
+  assert.deepEqual(at({ onlinePayment: true }).map((c) => Boolean(c.now)), [false, true, true]);
+  const upi = checkoutFor.UPI.display;
+  assert.deepEqual(upi.blocks.foodhub_upi.instruments, [{ method: 'upi', flows: ['intent', 'qr'] }], 'no typing of UPI IDs');
+  assert.deepEqual(upi.hide, [{ method: 'upi', flows: ['collect'] }]);
+  assert.deepEqual([checkoutFor.Card.display.sequence, checkoutFor.Card.display.preferences.show_default_blocks], [['block.foodhub_card'], false]);
+});
+
+test('cash, card at the counter, and how an online payment was made', async () => {
+  t.meena = (await api('POST', '/auth/signup', null, { name: 'Meena', mobile: '9876501299', password: 'tiffin2026' })).body.token;
+  const address = '12 Aghapura Road, Hyderabad';
+  assert.equal((await place({ type: 'Delivery', address, payBy: 'Card', expectedTotal: 285 }, t.meena)).status, 400, 'card needs online payment for delivery');
+  const cod = await place({ type: 'Delivery', address, payBy: 'Cash', expectedTotal: 285 }, t.meena);
+  assert.deepEqual([cod.status, cod.body.payBy, cod.body.due], [201, 'Cash', 285]);
+  assert.equal((await api('POST', `/orders/${cod.body.id}/upi-paid`, t.meena, { utr: '712345678900' })).status, 409, 'a cash order takes no UPI reference');
+  const card = await place({ payBy: 'Card' }, t.meena);
+  assert.equal(card.body.payBy, 'Card');
+  assert.equal((await finish(card.body.id, { payments: [{ mode: 'Card', amount: 260 }] })).status, 200);
+  const p = await api('POST', '/payments', t.meena, { purpose: 'order', amount: 260 });
+  const id = `pay_${p.body.id}`;
+  payments.set(id, { id, order_id: p.body.gatewayOrderId, amount: 26000, currency: 'INR', status: 'captured', method: 'card', amount_refunded: 0 });
+  assert.equal((await api('POST', `/payments/${p.body.id}/confirm`, t.meena, { gatewayPaymentId: id, signature: createHmac('sha256', SECRET).update(`${p.body.gatewayOrderId}|${id}`).digest('hex') })).status, 200);
+  const online = (await place({ payBy: 'Online', paymentId: p.body.id }, t.meena)).body;
+  assert.deepEqual([online.paid, online.due], [[{ mode: 'Online', amount: 260, via: 'card' }], 0]);
+});
+
+test('UPI straight to the hotel: after it accepts, with a reference the staff check', async () => {
+  const send = (id, utr, token = t.meena) => api('POST', `/orders/${id}/upi-paid`, token, { utr });
+  const o = (await place({ payBy: 'UPI' }, t.meena)).body;
+  assert.equal(o.hotelUpiId, 'shop@upi');
+  assert.equal((await send(o.id, '712345678901')).status, 409, 'not before the hotel accepts');
+  await move(o.id, 'Accepted');
+  assert.equal((await send(o.id, '12')).status, 400);
+  assert.equal((await send(o.id, '612345678901')).status, 409, 'already used for a wallet top-up');
+  assert.equal((await send(o.id, '712345678901', t.sita)).status, 404);
+  const noted = await send(o.id, '712345678901');
+  assert.deepEqual([noted.status, noted.body.upiRef, noted.body.due], [200, '712345678901', 260], 'a reference alone does not make it paid');
+  const other = (await place({ payBy: 'UPI' }, t.meena)).body; await move(other.id, 'Accepted');
+  assert.equal((await send(other.id, '712345678901')).status, 409, 'one reference, one order');
+  assert.equal((await api('POST', '/wallet/topups', t.meena, { amount: 500, method: 'UPI', utr: '712345678901', requestId: rid() })).status, 409, 'nor a top-up');
+  assert.equal((await api('GET', '/hotel/orders', t.hotel)).body.active.find((x) => x.id === o.id).upiRef, '712345678901');
+  await move(o.id, 'Preparing'); await move(o.id, 'Ready for pickup');
+  assert.equal((await move(o.id, 'Picked up', { payments: [{ mode: 'UPI', amount: 260 }] })).status, 200);
+  assert.equal((await api('GET', `/orders/${o.id}`, t.meena)).body.due, 0);
+  assert.equal((await send(o.id, '712345678902')).status, 409);
 });

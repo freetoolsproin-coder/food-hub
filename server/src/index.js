@@ -19,6 +19,7 @@ const { capturedPayment, findCapturedOrderPayment, gatewayKey, gatewayReady, isC
 const { mailReady, sendMail } = await import('./mail.js');
 const { sendWhatsappCode, whatsappReady } = await import('./whatsapp.js');
 const { upiLink, validateUpi, validateUtr } = await import('../../shared/wallet.js');
+const { canPayHotelUpi } = await import('../../shared/payment.js');
 const { hotel: hotelRoutes } = await import('./hotel.js');
 const { admin: adminRoutes } = await import('./admin.js');
 const { isEasyPin, isOldPin, normalizeEmail, normalizeMobile, validateCode, validateEmail, validateLogin, validateMobile, validateName, validateNewPassword, validateSignup } = await import('../../shared/validation.js');
@@ -357,8 +358,9 @@ app.get('/api/coupons', customer, (req, res) => {
   res.json(db.coupons.filter((c) => c.active !== false && !(c.expiresOn && c.expiresOn < today)).map((c) => findCouponFor(c.code, req.user.id)));
 });
 
-const paidBy = (o) => (o.payments || []).map(({ mode, amount }) => ({ mode, amount }));
-const orderView = ({ requestId: _r, payments: _p, ...o }) => ({ ...o, paid: paidBy({ payments: _p }), due: round2(o.total - (_p || []).reduce((sum, p) => sum + p.amount, 0)), hotelName: findHotel(o.hotelId)?.name, hotelPhone: findHotel(o.hotelId)?.phone });
+const paidBy = (o) => (o.payments || []).map(({ mode, amount, via }) => ({ mode, amount, ...(via ? { via } : {}) }));
+const dueOf = (o) => round2(o.total - (o.payments || []).reduce((sum, p) => sum + p.amount, 0));
+const orderView = ({ requestId: _r, payments, ...o }) => { const hotel = findHotel(o.hotelId); return { ...o, paid: paidBy({ payments }), due: dueOf({ total: o.total, payments }), hotelName: hotel?.name, hotelPhone: hotel?.phone, hotelUpiId: hotel?.upiId || '' }; };
 const recentOrders = limiter('orders', 20, 10 * 60 * 1000);
 
 app.post('/api/orders', customer, route((req, res) => {
@@ -368,6 +370,8 @@ app.post('/api/orders', customer, route((req, res) => {
   if (done) return res.json(orderView(done));
   const hotel = findHotel(body.hotelId) || fail(400, 'Choose a hotel');
   if (!['Delivery', 'Pickup'].includes(body.type)) fail(400, 'Choose delivery or pickup');
+  // A card is paid online first, or on the machine at the counter; nobody carries one to the door.
+  if (body.payBy === 'Card' && body.type === 'Delivery') fail(400, 'Card is not available for delivery. Choose another way to pay.');
   const address = cleanText(body.address, 300);
   if (body.type === 'Delivery' && address.length < 10) throw new ApiError(400, 'Enter the full delivery address', { fields: { address: 'Enter the full delivery address' } });
 
@@ -409,7 +413,7 @@ app.post('/api/orders', customer, route((req, res) => {
     items, userId: req.user.id, customer: req.user.name, mobile: req.user.mobile,
     ...(body.type === 'Delivery' ? { address } : {}), ...(scheduledFor ? { scheduledFor } : {}),
     requests: Array.isArray(body.requests) ? [...new Set(body.requests.map((r) => cleanText(r, 40)).filter(Boolean))].slice(0, 12) : [],
-    note: cleanText(body.note, 300), payBy: ['UPI', 'Online'].includes(body.payBy) ? body.payBy : 'Cash',
+    note: cleanText(body.note, 300), payBy: ['UPI', 'Card', 'Online'].includes(body.payBy) ? body.payBy : 'Cash',
     subtotal: bill.subtotal, discount: bill.discount, delivery: bill.delivery, ...(bill.coupon ? { coupon: bill.coupon } : {}),
     gstRate: bill.gstRate, taxable: bill.taxable, cgst: bill.cgst, sgst: bill.sgst, tax: bill.tax, roundOff: bill.roundOff, total: bill.total,
     payments: [], timeline: [{ status: 'Placed', at: now.toISOString(), by: 'Customer' }], createdAt: now.toISOString(), date: istDate(now),
@@ -418,7 +422,7 @@ app.post('/api/orders', customer, route((req, res) => {
   moveStock(items, -1);
   if (wallet) payFromWallet(order, wallet);
   if (payment) {
-    order.payments.push({ mode: 'Online', amount: payment.amount, paymentId: payment.id, at: now.toISOString() });
+    order.payments.push({ mode: 'Online', amount: payment.amount, paymentId: payment.id, ...(payment.method ? { via: payment.method } : {}), at: now.toISOString() });
     payment.status = 'used'; payment.orderId = order.id; saveRecord(payment);
   }
   saveOrder(order);
@@ -433,6 +437,23 @@ app.post('/api/orders/:id/cancel', customer, route(async (req, res) => {
   if (order.status !== 'Placed') fail(409, 'The hotel has already accepted this order. Call the hotel to cancel it.');
   await cancelOrder(order, req.user, cleanText(req.body?.reason, 100) || 'Cancelled by customer', req.body?.refundTo === 'source' ? 'source' : 'wallet');
   save();
+  res.json(orderView(order));
+}));
+// Without online payment: the customer paid the hotel's own UPI ID and gives the reference number.
+// It is only a note for the staff. The order counts as paid when they have seen the money arrive.
+const upiNotes = limiter('upi-note', 10, HOUR);
+app.post('/api/orders/:id/upi-paid', customer, route((req, res) => {
+  const order = mine(req);
+  if (!canPayHotelUpi({ ...order, due: dueOf(order) })) fail(409, order.status === 'Placed' ? 'Wait until the hotel accepts the order, then pay' : 'There is nothing to pay by UPI on this order');
+  const utr = String(req.body?.utr ?? '').trim();
+  const problem = validateUtr(utr);
+  if (problem) badFields({ utr: problem });
+  if (orders.some((o) => o.upiRef === utr && o.id !== order.id) || topupsOf((t) => t.utr === utr && t.status !== 'rejected').length) badFields({ utr: 'This UPI reference has already been used' }, 409);
+  if (order.upiRef !== utr) {
+    if (!upiNotes.allow(req.user.id)) fail(429, 'Too many tries. Call the hotel to confirm your payment.');
+    order.upiRef = utr;
+    saveOrder(order); save();
+  }
   res.json(orderView(order));
 }));
 app.post('/api/orders/:id/refund-to-source', customer, route(async (req, res) => {
@@ -490,9 +511,9 @@ app.post('/api/payments', customer, route(async (req, res) => {
   res.status(201).json({ id, amount, key: gatewayKey(), gatewayOrderId: gateway.id, name: brand() });
 }));
 // The money has reached us. Runs once per payment, whichever of the browser or the webhook is first.
-function settle(payment, gatewayPaymentId) {
+function settle(payment, { id: gatewayPaymentId, method }) {
   if (payment.status !== 'created') return;
-  payment.status = 'paid'; payment.gatewayPaymentId = gatewayPaymentId; payment.paidAt = new Date().toISOString();
+  payment.status = 'paid'; payment.gatewayPaymentId = gatewayPaymentId; if (typeof method === 'string') payment.method = method; payment.paidAt = new Date().toISOString();
   if (payment.purpose === 'topup') { payment.bonus = addTopup(payment.userId, payment.amount, { mode: 'Online', hotelId: payment.hotelId, paymentId: payment.id }).bonus; payment.status = 'used'; }
   saveRecord(payment);
 }
@@ -507,7 +528,7 @@ app.post('/api/payments/:id/check', customer, route(async (req, res) => {
     let captured;
     try { captured = await findCapturedOrderPayment(payment.gatewayOrderId, payment.amount); }
     catch { fail(502, 'The payment service did not answer. Check your wallet or order before paying again.'); }
-    if (captured) { settle(payment, captured.id); save(); }
+    if (captured) { settle(payment, captured); save(); }
   }
   res.json(paymentView(payment));
 }));
@@ -516,10 +537,10 @@ app.post('/api/payments/:id/confirm', customer, route(async (req, res) => {
   const { gatewayPaymentId, signature } = req.body || {};
   if (payment.status === 'created') {
     if (typeof gatewayPaymentId !== 'string' || !signatureOk(payment.gatewayOrderId, gatewayPaymentId, String(signature))) fail(400, 'This payment could not be checked. If money was taken, it will show in your wallet shortly.');
-    let ok = false;
-    try { ok = await capturedPayment(gatewayPaymentId, payment.gatewayOrderId, payment.amount); } catch (error) { console.error('Payment not checked:', error.message); fail(502, 'The payment service did not answer. If money was taken, it will show in your wallet shortly.'); }
-    if (!ok) fail(402, 'The payment is not complete');
-    settle(payment, gatewayPaymentId);
+    let paid = false;
+    try { paid = await capturedPayment(gatewayPaymentId, payment.gatewayOrderId, payment.amount); } catch (error) { console.error('Payment not checked:', error.message); fail(502, 'The payment service did not answer. If money was taken, it will show in your wallet shortly.'); }
+    if (!paid) fail(402, 'The payment is not complete');
+    settle(payment, paid);
     save();
   }
   res.json(paymentView(payment));
@@ -540,7 +561,7 @@ app.post('/api/payments/webhook', route((req, res) => {
   if (!webhookOk(req.rawBody, req.get('x-razorpay-signature'))) fail(400, 'Signature does not match');
   const paid = req.body?.event === 'payment.captured' && req.body.payload?.payment?.entity;
   const payment = paid && ledger.find((r) => r.rec === 'payment' && r.gatewayOrderId === paid.order_id);
-  if (payment && isCaptured(paid, payment.gatewayOrderId, payment.amount)) { settle(payment, paid.id); save(); }
+  if (payment && isCaptured(paid, payment.gatewayOrderId, payment.amount)) { settle(payment, paid); save(); }
   res.json({ ok: true });
 }));
 
@@ -556,7 +577,7 @@ app.post('/api/wallet/topups', customer, route((req, res) => {
   if (method === 'UPI') {
     const problem = validateUtr(reference);
     if (problem) badFields({ utr: problem });
-    if (topupsOf((t) => t.utr === reference && t.status !== 'rejected').length) badFields({ utr: 'This UPI reference has already been used' }, 409);
+    if (orders.some((o) => o.upiRef === reference) || topupsOf((t) => t.utr === reference && t.status !== 'rejected').length) badFields({ utr: 'This UPI reference has already been used' }, 409);
   }
   if (requestId && topupsOf((t) => t.requestId === requestId && t.userId === req.user.id).length) return res.json({ ok: true });
   if (topupsOf((t) => t.userId === req.user.id && t.status === 'pending').length >= 3) fail(409, 'You have 3 requests waiting. The hotel will confirm them first.');

@@ -4,6 +4,9 @@ import { Empty, Field, Notice, Stars, dayTime, go, lineDetail, money, time, useL
 import { printReceipt } from '../print.js';
 import { orderReceiptHtml } from '../../../shared/receipt.js';
 import { DONE_STATUSES, ONLINE_STEPS } from '../../../shared/pricing.js';
+import { canPayHotelUpi, dueWord, paidWord } from '../../../shared/payment.js';
+import { upiLink, validateUtr } from '../../../shared/wallet.js';
+import UpiQr from '../UpiQr.jsx';
 
 export default function Orders({ session, onReorder }) {
   const list = useLoad(() => session.call('/orders'), [session.token], 20000);
@@ -13,8 +16,26 @@ export default function Orders({ session, onReorder }) {
 
 function Refund({ o, send }) {
   const r = o.refund;
+  if (!r && o.upiRef) return <div className="notice info"><p>You told us you paid by UPI, reference {o.upiRef}. {o.hotelName} returns this money to you directly. Call the hotel if it does not arrive.</p></div>;
   if (!r) return o.paid.length ? null : <p className="tip">Nothing was paid, so there is nothing to refund.</p>;
   return <div className="notice info">{r.wallet > 0 && <p><b>{money(r.wallet)}</b> is back in your wallet.</p>}{r.online > 0 && (r.to === 'source' ? <p><b>{money(r.online)}</b> {r.status === 'done' ? 'is on its way to your card or UPI. Banks take 5 to 7 working days.' : 'will go back to your card or UPI. We are sending it to the bank.'}</p> : <><p><b>{money(r.online)}</b> you paid online is in your wallet now.</p>{r.entryId && <button className="text" onClick={() => send('refund-to-source', {}, 'Refund is going to your card or UPI')}>Send it to my card or UPI instead (5 to 7 days)</button>}</>)}</div>;
+}
+
+// Used while online payment is off: pay the hotel's own UPI ID, then give the reference number.
+function PayHotelUpi({ o, call, onSaved, toast }) {
+  const [utr, setUtr] = useState(''); const [bad, setBad] = useState(''); const [busy, setBusy] = useState(false); const [again, setAgain] = useState(false);
+  if (o.upiRef && !again) return <section className="panel2"><h2>UPI payment sent</h2><p>The hotel is checking reference <b>{o.upiRef}</b> for {money(o.due)}. You do not need to pay again.</p><button type="button" className="text" onClick={() => { setUtr(o.upiRef); setAgain(true); }}>Correct the reference</button></section>;
+  async function send(e) {
+    e.preventDefault();
+    const problem = validateUtr(utr);
+    if (problem) { setBad(problem); return; }
+    setBusy(true); setBad('');
+    try { onSaved(await call(`/orders/${o.id}/upi-paid`, { body: { utr } })); setAgain(false); toast.show('Sent to the hotel'); } catch (x) { setBad(x.fields?.utr || x.message); } finally { setBusy(false); }
+  }
+  return <section className="panel2"><h2>Pay {money(o.due)} by UPI</h2>
+    <ol className="next"><li>Pay <b>{o.hotelUpiId}</b> <button type="button" className="text" onClick={() => navigator.clipboard?.writeText(o.hotelUpiId).then(() => toast.show('UPI ID copied'))}>Copy</button><br /><a className="btn ghost sm" href={upiLink(o.hotelUpiId, o.hotelName, o.due, `Token ${o.token}`)}>Open UPI app on this phone</a><UpiQr hotel={{ id: o.hotelId, upiId: o.hotelUpiId }} amount={o.due} /></li><li>Enter the 12-digit UPI reference number (UTR) shown in your app after paying.</li></ol>
+    <form onSubmit={send}><Field label="UPI reference number" error={bad}><input inputMode="numeric" value={utr} onChange={(e) => { setUtr(e.target.value.replace(/\D/g, '').slice(0, 12)); setBad(''); }} placeholder="12 digits" /></Field><button className="btn full" disabled={busy}>I have paid</button></form>
+    <p className="tip">You can also pay {o.type === 'Delivery' ? 'when your food arrives' : 'at the counter'}.</p></section>;
 }
 
 // The hotel first, then each dish. Only the hotel stars are needed.
@@ -43,7 +64,9 @@ export function TrackOrder({ id, session, onReorder, toast }) {
     {o.status === 'Cancelled' ? <><p>{o.cancelReason}</p><Refund o={o} send={send} /></> : !finished && (o.eta ? <p className="lead">{o.type === 'Delivery' ? 'Expected' : 'Ready'} around <b>{dayTime(o.eta)}</b></p> : o.scheduledFor && <p className="lead">You asked for <b>{dayTime(o.scheduledFor)}</b></p>)}
     {o.status !== 'Cancelled' && <ol className="steps">{steps.map((s, i) => { const done = i <= at; const when = o.timeline.find((t) => t.status === s); return <li key={s} className={`${done ? 'done' : ''}${i === at ? ' now' : ''}`} aria-current={i === at ? 'step' : undefined}><i>{done && <Check size={14} />}</i><b>{s}</b><span>{when ? time(when.at) : ''}</span></li>; })}</ol>}
     <div className="row">{o.hotelPhone && <a className="btn ghost" href={`tel:${o.hotelPhone}`}><Phone size={16} /> Call hotel</a>}{o.status === 'Placed' && (sure ? <>{online ? <><p className="full">Where should the {money(online.amount)} go?</p><button className="btn danger" onClick={() => send('cancel', { refundTo: 'wallet' }, 'Order cancelled')}>Cancel, refund to wallet now</button><button className="btn danger" onClick={() => send('cancel', { refundTo: 'source' }, 'Order cancelled')}>Cancel, refund to card or UPI (5 to 7 days)</button></> : <button className="btn danger" onClick={() => send('cancel', {}, 'Order cancelled')}>Yes, cancel order</button>}<button className="btn ghost" onClick={() => setSure(false)}>Keep order</button></> : <button className="btn ghost" onClick={() => setSure(true)}>Cancel order</button>)}{finished && <button className="btn" onClick={() => onReorder(o)}>Order again</button>}</div>
+    {o.hotelUpiId && canPayHotelUpi(o) && <PayHotelUpi o={o} call={session.call} onSaved={order.set} toast={toast} />}
+    {o.status === 'Placed' && o.payBy === 'UPI' && o.due > 0 && o.hotelUpiId && <p className="tip">You can pay {money(o.due)} by UPI here as soon as the hotel accepts.</p>}
     {['Delivered', 'Picked up'].includes(o.status) && <RateForm key={o.rating?.stars} o={o} send={send} />}
     <section className="panel2"><div className="panel-head"><h2>Your order</h2><button type="button" className="btn ghost sm" onClick={() => printReceipt('FoodHub order', orderReceiptHtml(o))}><Printer size={16} /> Print order</button></div><table className="table"><tbody>{o.items.map((i, n) => <tr key={n}><td>{i.qty}</td><td>{i.name}{lineDetail(i) && <small>{lineDetail(i)}</small>}</td><td className="n">{money(i.price * i.qty)}</td></tr>)}</tbody></table>{(o.requests.length > 0 || o.note) && <p className="request">{[...o.requests, o.note].filter(Boolean).join(', ')}</p>}
-      <div className="sum">{o.discount > 0 && <p className="good"><span>Coupon {o.coupon}</span><b>−{money(o.discount)}</b></p>}{o.type === 'Delivery' && <p><span>Delivery</span><b>{o.delivery ? money(o.delivery) : 'Free'}</b></p>}{o.tax > 0 && <p><span>GST {o.gstRate}%</span><b>{money(o.tax)}</b></p>}{o.roundOff !== 0 && <p><span>Round off</span><b>{money(o.roundOff)}</b></p>}<p className="grand"><span>Total</span><b>{money(o.total)}</b></p>{o.paid.map((p, n) => <p key={n}><span>Paid {p.mode === 'Wallet' ? 'from wallet' : p.mode === 'Online' ? 'online' : `by ${p.mode}`}</span><b>{money(p.amount)}</b></p>)}{!finished && o.due > 0 && <p><span>To pay by {o.payBy === 'UPI' ? 'UPI' : 'cash'}</span><b>{money(o.due)}</b></p>}{o.cashback > 0 && <p className="good"><span>Cashback added to wallet</span><b>{money(o.cashback)}</b></p>}</div>{o.address && <p className="tip">Deliver to: {o.address}</p>}</section></div>;
+      <div className="sum">{o.discount > 0 && <p className="good"><span>Coupon {o.coupon}</span><b>−{money(o.discount)}</b></p>}{o.type === 'Delivery' && <p><span>Delivery</span><b>{o.delivery ? money(o.delivery) : 'Free'}</b></p>}{o.tax > 0 && <p><span>GST {o.gstRate}%</span><b>{money(o.tax)}</b></p>}{o.roundOff !== 0 && <p><span>Round off</span><b>{money(o.roundOff)}</b></p>}<p className="grand"><span>Total</span><b>{money(o.total)}</b></p>{o.paid.map((p, n) => <p key={n}><span>Paid {paidWord(p)}</span><b>{money(p.amount)}</b></p>)}{!finished && o.due > 0 && <p><span>To pay by {dueWord(o.payBy)}</span><b>{money(o.due)}</b></p>}{o.cashback > 0 && <p className="good"><span>Cashback added to wallet</span><b>{money(o.cashback)}</b></p>}</div>{o.address && <p className="tip">Deliver to: {o.address}</p>}</section></div>;
 }

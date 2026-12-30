@@ -81,6 +81,16 @@ Put these in `server/.env` on the computer, or in Vercel > Settings > Environmen
 
 **Reset codes by email, free with Gmail:** turn on 2-Step Verification for the Google account, make an *app password* (myaccount.google.com/apppasswords), then set `SMTP_HOST=smtp.gmail.com`, `SMTP_USER=<your gmail>` and `SMTP_PASS=<the app password>`. Set `SUPERADMIN_EMAIL` and `HOTEL_EMAIL` so those logins can reset by email too. Resend (`RESEND_API_KEY`, `MAIL_FROM`) also works.
 
+**What customers see under Pay by** (website and Android app):
+
+| Choice | Razorpay connected | Not connected |
+|---|---|---|
+| Cash | Cash on delivery, or at the counter for pickup | The same |
+| UPI | Paid before the order is placed: opens the UPI app on a phone, shows a QR on a computer | Paid to the hotel's UPI ID after the hotel accepts. The customer enters the 12-digit reference; staff check the money before handing over the food. Without a UPI ID it is paid on delivery |
+| Card | Credit or debit card, paid before the order is placed | At the counter for pickup; not offered for delivery |
+
+If the hotel cancels an order that was paid straight to its UPI ID, staff must send the money back from their own UPI app. Razorpay and wallet payments are refunded by the app.
+
 **Card and UPI payments:** make a Razorpay account and set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. In the Razorpay dashboard add a webhook to `https://<your site>/api/payments/webhook` for the event `payment.captured`, and put its secret in `RAZORPAY_WEBHOOK_SECRET`. Try the capture and webhook flow with the test keys first. Enable automatic capture and UPI in Razorpay. Checkout shows a supported UPI app or a scan-to-pay QR depending on the device and the merchant configuration. Verify the actual QR and app handoff with the merchant account before rollout. [Razorpay Checkout setup](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps/)
 
 **Direct UPI QR:** Set the merchant UPI ID under Hotel > Settings. **Show UPI QR** is available for counter payments, order handoff and direct wallet top-ups. Customers verify the recipient and amount in their UPI app. Staff match the incoming transaction before marking a bill or order paid. Wallet top-ups still require the customer’s 12-digit UPI reference and staff approval.
