@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import QRCode from 'qrcode';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,10 +15,10 @@ const { db, findRecord, ledger, orders, save, saveOrder, saveRecord, findOrder, 
 const { KDF_NOW, audit, cleanText, createSession, endSessionsFor, fail, findHotel, findUserByEmail, findUserByMobile, forPasswordChange, hashPassword, limiter, newId, passwordMatches, publicUser, randomCode, randomPassword, requireAuth, route, ApiError } = await import('./lib.js');
 const { cancelOrder, findCouponFor, giveTokenNumber, moveStock, readItems, requireCoupon } = await import('./orders.js');
 const { addTopup, balanceOf, checkTopup, credit, expireOld, moveRefundToSource, payFromWallet, rules, topupsOf, walletView } = await import('./wallet.js');
-const { capturedPayment, gatewayKey, gatewayReady, signatureOk, startPayment, webhookOk } = await import('./gateway.js');
+const { capturedPayment, findCapturedOrderPayment, gatewayKey, gatewayReady, isCaptured, signatureOk, startPayment, webhookOk } = await import('./gateway.js');
 const { mailReady, sendMail } = await import('./mail.js');
 const { sendWhatsappCode, whatsappReady } = await import('./whatsapp.js');
-const { validateUtr } = await import('../../shared/wallet.js');
+const { upiLink, validateUpi, validateUtr } = await import('../../shared/wallet.js');
 const { hotel: hotelRoutes } = await import('./hotel.js');
 const { admin: adminRoutes } = await import('./admin.js');
 const { isEasyPin, isOldPin, normalizeEmail, normalizeMobile, validateCode, validateEmail, validateLogin, validateMobile, validateName, validateNewPassword, validateSignup } = await import('../../shared/validation.js');
@@ -128,10 +129,22 @@ app.get('/api/menu', (_req, res) => res.json({ hotels: publicHotels(), foods: pu
 // What this server can do, so the pages only offer what really works.
 app.get('/api/options', (_req, res) => res.json({ mailCodes: mailReady(), codesBy: codesBy(), onlinePayment: gatewayReady(), wallet: { ...rules() } }));
 app.get('/api/restaurants', (_req, res) => res.json(publicHotels()));
+app.post('/api/restaurants/:id/upi-qr', route(async (req, res) => {
+  const hotel = findHotel(req.params.id);
+  if (!hotel || hotel.active === false || !hotel.upiId || validateUpi(hotel.upiId)) fail(404, 'UPI QR is unavailable for this hotel');
+  const raw = req.body?.amount;
+  if (typeof raw !== 'string' || !/^\d{1,6}(?:\.\d{1,2})?$/.test(raw) || Number(raw) <= 0 || Number(raw) > 100000) fail(400, 'Enter an amount from ₹0.01 to ₹1,00,000');
+  const amount = Number(raw);
+  if (!upiQrRequests.allow(req.ip)) fail(429, 'Too many QR requests. Wait a few minutes.');
+  const url = upiLink(hotel.upiId, hotel.name, amount, 'FoodHub payment');
+  const image = await QRCode.toDataURL(url, { width: 300, margin: 4, errorCorrectionLevel: 'M' });
+  res.json({ image, amount, upiId: hotel.upiId });
+}));
 app.get('/api/foods', (req, res) => res.json(publicFoods(req.query.restaurantId)));
 
 // ---------- sign up, sign in, forgot password ----------
 const MIN15 = 15 * 60 * 1000;
+const upiQrRequests = limiter('upi-qr', 90, MIN15);
 const HOUR = 60 * 60 * 1000;
 const byAccount = limiter('login', 5, MIN15);
 const byDevice = limiter('login-ip', 40, MIN15);
@@ -387,7 +400,7 @@ app.post('/api/orders', customer, route((req, res) => {
   let payment = null;
   if (body.payBy === 'Online' && rest > 0) {
     payment = findRecord(body.paymentId);
-    if (payment?.rec !== 'payment' || payment.userId !== req.user.id || payment.purpose !== 'order' || payment.status !== 'paid') fail(402, 'The online payment is not complete');
+    if (payment?.rec !== 'payment' || payment.userId !== req.user.id || payment.hotelId !== hotel.id || payment.purpose !== 'order' || payment.status !== 'paid') fail(402, 'The online payment is not complete');
     if (payment.amount !== rest) fail(409, `You paid ₹${payment.amount}, but ₹${rest} is due now.`, { code: 'total-changed' });
   }
   const now = new Date();
@@ -466,11 +479,13 @@ app.post('/api/payments', customer, route(async (req, res) => {
   if (!['topup', 'order'].includes(purpose)) fail(400, 'Choose what to pay for');
   const amount = purpose === 'topup' ? checkTopup(req.user.id, req.body.amount) : round2(req.body.amount);
   if (!(amount >= 1 && amount <= 100000)) fail(400, 'Check the amount');
+  const hotel = req.body.hotelId ? findHotel(req.body.hotelId) : db.restaurants[0];
+  if (!hotel || hotel.active === false) fail(400, 'Choose a hotel');
   if (!payStarts.allow(req.user.id)) fail(429, 'Too many payments started. Wait a few minutes.');
   const id = newId('p');
   let gateway;
   try { gateway = await startPayment(amount, id); } catch (error) { console.error('Payment not started:', error.message); fail(502, 'The payment service did not answer. Nothing was charged. Try again.'); }
-  saveRecord({ id, rec: 'payment', userId: req.user.id, purpose, amount, hotelId: findHotel(req.body.hotelId)?.id || db.restaurants[0].id, status: 'created', gatewayOrderId: gateway.id, createdAt: new Date().toISOString() });
+  saveRecord({ id, rec: 'payment', userId: req.user.id, purpose, amount, hotelId: hotel.id, status: 'created', gatewayOrderId: gateway.id, createdAt: new Date().toISOString() });
   save();
   res.status(201).json({ id, amount, key: gatewayKey(), gatewayOrderId: gateway.id, name: brand() });
 }));
@@ -482,6 +497,20 @@ function settle(payment, gatewayPaymentId) {
   saveRecord(payment);
 }
 const myPayment = (req) => { const p = findRecord(req.params.id); return p?.rec === 'payment' && p.userId === req.user.id ? p : fail(404, 'Payment not found'); };
+const paymentView = (p) => ({ id: p.id, status: p.status, amount: p.amount, bonus: p.bonus || 0 });
+const payChecks = limiter('pay-check', 30, MIN15);
+app.post('/api/payments/:id/check', customer, route(async (req, res) => {
+  const payment = myPayment(req);
+  if (payment.status === 'created') {
+    if (!gatewayReady()) fail(409, 'Online payments are unavailable');
+    if (!payChecks.allow(req.user.id)) fail(429, 'Too many payment checks. Wait a few minutes.');
+    let captured;
+    try { captured = await findCapturedOrderPayment(payment.gatewayOrderId, payment.amount); }
+    catch { fail(502, 'The payment service did not answer. Check your wallet or order before paying again.'); }
+    if (captured) { settle(payment, captured.id); save(); }
+  }
+  res.json(paymentView(payment));
+}));
 app.post('/api/payments/:id/confirm', customer, route(async (req, res) => {
   const payment = myPayment(req);
   const { gatewayPaymentId, signature } = req.body || {};
@@ -493,7 +522,7 @@ app.post('/api/payments/:id/confirm', customer, route(async (req, res) => {
     settle(payment, gatewayPaymentId);
     save();
   }
-  res.json({ id: payment.id, status: payment.status, amount: payment.amount, bonus: payment.bonus || 0 });
+  res.json(paymentView(payment));
 }));
 function keepPayment(payment) {
   credit(payment.userId, { type: 'refund', amount: payment.amount, hotelId: payment.hotelId, paymentId: payment.id, note: 'Paid online, order not placed' });
@@ -511,7 +540,7 @@ app.post('/api/payments/webhook', route((req, res) => {
   if (!webhookOk(req.rawBody, req.get('x-razorpay-signature'))) fail(400, 'Signature does not match');
   const paid = req.body?.event === 'payment.captured' && req.body.payload?.payment?.entity;
   const payment = paid && ledger.find((r) => r.rec === 'payment' && r.gatewayOrderId === paid.order_id);
-  if (payment && paid.amount === Math.round(payment.amount * 100)) { settle(payment, paid.id); save(); }
+  if (payment && isCaptured(paid, payment.gatewayOrderId, payment.amount)) { settle(payment, paid.id); save(); }
   res.json({ ok: true });
 }));
 
@@ -582,6 +611,8 @@ app.use((error, _req, res, _next) => {
 export default app;
 if (!process.env.VERCEL) {
   const port = process.env.PORT || 4000;
-  app.listen(port, () => console.log(`FoodHub API running on http://localhost:${port} (data: ${storage === 'database' ? 'database' : dataDir})`));
+  const host = process.env.FOODHUB_LISTEN_HOST;
+  const address = host ? [port, host] : [port];
+  app.listen(...address, () => console.log(`FoodHub API running on http://${host || 'localhost'}:${port} (data: ${storage === 'database' ? 'database' : dataDir})`));
   start().catch((error) => console.error('Database problem:', error.message));
 }

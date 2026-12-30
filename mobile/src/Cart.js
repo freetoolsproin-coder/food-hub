@@ -3,6 +3,7 @@ import { Pressable, View } from 'react-native';
 import { NOTE_MAX, SPECIAL_REQUESTS, addDays, checkCoupon, clock12, computeBill, fromIst, hotelStatus, istDate, withCartLineNote } from '../shared/pricing';
 import { cashbackFor } from '../shared/wallet';
 import Checkout from './Checkout';
+import { confirmCheckoutPayment } from '../shared/payment';
 import { requestId } from './api';
 import { Btn, Card, Chip, Chips, Icon, Input, Line, Notice, Row, Screen, Sheet, Step, Txt, c, money, s } from './ui';
 
@@ -51,7 +52,8 @@ export default function Cart({ app }) {
   const bill = computeBill({ subtotal, hotel, coupon, isDelivery: type === 'Delivery' });
   const has = hotel.acceptsWallet && wallet?.userId === userId ? wallet?.data.total || 0 : 0; const fromWallet = useWallet ? Math.min(has, bill.total) : 0; const rest = Math.round((bill.total - fromWallet) * 100) / 100;
   const back = fromWallet && options ? cashbackFor(fromWallet, bill.total, options.wallet) : 0;
-  const online = payBy === 'Online' && options?.onlinePayment && rest > 0;
+  const upiOnline = payBy === 'OnlineUPI';
+  const online = (payBy === 'Online' || upiOnline) && options?.onlinePayment && rest > 0;
   const status = hotelStatus(hotel); const later = !status.open && !status.paused; const times = slots(hotel); const slot = when || (later ? times[0]?.[0] : '') || ''; const short = hotel.minOrder - subtotal;
   function apply(value) {
     const wanted = value.trim().toUpperCase();
@@ -66,16 +68,17 @@ export default function Cart({ app }) {
     patch({ lines: next });
     setItemNote(null);
   }
-  const pay = async () => { const payment = await call('/payments', { body: { purpose: 'order', amount: rest, hotelId: hotel.id } }); const answer = await new Promise((onDone, onFail) => { setCheckout({ payment, onDone, onFail }); }).finally(() => setCheckout(null)); return call(`/payments/${payment.id}/confirm`, { body: answer }); };
+  const pay = async () => { const payment = await call('/payments', { body: { purpose: 'order', amount: rest, hotelId: hotel.id } }); return confirmCheckoutPayment(call, payment.id, () => new Promise((onDone, onFail) => { setCheckout({ payment, onDone, onFail, upi: upiOnline }); }).finally(() => setCheckout(null))); };
   async function place() {
     if (!user) { open('auth'); return; }
     if (cart.coupon && couponMessage) return;
+    if (rest > 0 && payBy.startsWith('Online') && !online) { setProblem('Online payment is unavailable. Choose another payment method.'); return; }
     setProblem(''); setErrors({});
     if (type === 'Delivery' && address.trim().length < 10) { setErrors({ address: 'Enter the full address: house, street and area' }); return; }
     setBusy(true); let paid = null;
     try {
       if (online) paid = await pay();
-      const order = await call('/orders', { body: { requestId: id.current, hotelId: hotel.id, type, address, scheduledFor: slot || undefined, payBy: online ? 'Online' : payBy === 'Online' ? 'Cash' : payBy, paymentId: paid?.id, useWallet: fromWallet > 0, expectedWallet: fromWallet, requests: cart.requests, note: cart.note, couponCode: bill.coupon || undefined, expectedTotal: bill.total, items: lines.map((l) => ({ id: l.food.id, qty: l.qty, addons: l.addons, spice: l.spice, note: l.note })) } });
+      const order = await call('/orders', { body: { requestId: id.current, hotelId: hotel.id, type, address, scheduledFor: slot || undefined, payBy: online ? 'Online' : payBy.startsWith('Online') ? 'Cash' : payBy, paymentId: paid?.id, useWallet: fromWallet > 0, expectedWallet: fromWallet, requests: cart.requests, note: cart.note, couponCode: bill.coupon || undefined, expectedTotal: bill.total, items: lines.map((l) => ({ id: l.food.id, qty: l.qty, addons: l.addons, spice: l.spice, note: l.note })) } });
       if (type === 'Delivery' && !(user.addresses || []).some((a) => a.text === address.trim())) call('/me', { method: 'PATCH', body: { addresses: [{ label: 'Home', text: address.trim() }, ...(user.addresses || [])].slice(0, 5) } }).then((r) => setUser(r.user)).catch(() => {});
       setCart(emptyCart); setCheckoutDraft({}); reload(); go('Orders'); open('order', order.id);
     } catch (e) {
@@ -96,7 +99,7 @@ export default function Cart({ app }) {
     <Notice>{couponState?.error}</Notice>{couponState?.error && <Btn kind="text" title="Retry coupons" onPress={() => setRefresh((n) => n + 1)} />}</Card>
     <Card><Txt h2>Payment</Txt>
       {has > 0 && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: useWallet }} onPress={() => updateDraft({ useWallet: !useWallet })} style={{ flexDirection: 'row', gap: 12, alignItems: 'center', minHeight: 56 }}><Icon name={useWallet ? 'checkbox' : 'square-outline'} color={c.leaf} size={26} /><View style={{ flex: 1 }}><Txt b>Use wallet money</Txt><Txt small>You have {money(has)}{back > 0 ? `. You get ${money(back)} cashback` : ''}</Txt></View></Pressable>}
-      {rest > 0 ? <Chips list={[...(options?.onlinePayment ? [['Online', 'Card or UPI now']] : []), ['Cash', `Cash ${spot}`], ['UPI', `UPI ${spot}`]]} value={payBy} onChange={(payBy) => updateDraft({ payBy })} /> : <Txt small>Paid in full from your wallet.</Txt>}
+      {rest > 0 ? <Chips list={[...(options?.onlinePayment ? [['OnlineUPI', 'UPI app or QR now'], ['Online', 'All online methods']] : []), ['Cash', `Cash ${spot}`], ['UPI', `UPI ${spot}`]]} value={payBy} onChange={(payBy) => updateDraft({ payBy })} /> : <Txt small>Paid in full from your wallet.</Txt>}
       <View style={{ marginTop: 14 }}><Line label="Items" value={money(bill.subtotal)} />{bill.discount > 0 && <Line label="Coupon" value={money(-bill.discount)} tone="leaf" />}{type === 'Delivery' && <Line label="Delivery" value={bill.delivery ? money(bill.delivery) : 'Free'} />}{bill.tax > 0 && <Line label={`GST ${bill.gstRate}%`} value={money(bill.tax)} />}{bill.roundOff !== 0 && <Line label="Round off" value={money(bill.roundOff)} />}<Line label="Total" value={money(bill.total)} strong />{fromWallet > 0 && <><Line label="From wallet" value={money(-fromWallet)} tone="leaf" /><Line label="To pay" value={money(rest)} /></>}</View>
       {status.paused && <Notice>{`${hotel.name} has paused online orders. Try again later.`}</Notice>}{later && <Notice info>{`${status.reason}. ${slot ? `Your order is for ${times.find((t) => t[0] === slot)?.[1].toLowerCase()}.` : 'No pickup or delivery times are available.'}`}</Notice>}{short > 0 && <Notice>{`Add items worth ${money(short)} more. The minimum order is ${money(hotel.minOrder)}.`}</Notice>}<Notice>{problem}</Notice>
       <Btn kind="pay" busy={busy} disabled={status.paused || short > 0 || (later && !slot) || lines.some((l) => l.food.soldOut) || Boolean(user && cart.coupon && couponMessage)} title={!user ? 'Sign in to continue' : online ? `Pay ${money(rest)} and order` : `Place order, ${money(bill.total)}`} onPress={place} /><Txt small style={{ marginTop: 8 }}>You can cancel until the hotel accepts the order.</Txt></Card>

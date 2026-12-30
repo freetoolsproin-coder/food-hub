@@ -1,5 +1,7 @@
 // Calls to the API, and the saved sign-in for each of the three logins.
-const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+import { isStaffApp } from './staff-device.js';
+
+const API_URL = isStaffApp() ? '' : (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
 export async function apiRequest(path, { method, token, body, hotelId } = {}) {
   let response;

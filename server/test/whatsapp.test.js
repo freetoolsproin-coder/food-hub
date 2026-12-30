@@ -18,7 +18,7 @@ async function api(method, url, token, body) {
 before(async () => {
   await new Promise((r) => { meta.listen(4592, r); });
   const env = { ...process.env, PORT: String(port), DATA_DIR: mkdtempSync(path.join(tmpdir(), 'foodhub-wa-')), SUPERADMIN_MOBILE: '9000000001', SUPERADMIN_PASSWORD: 'adminstart7', WHATSAPP_TOKEN: 'tok', WHATSAPP_PHONE_ID: '555', WHATSAPP_URL: 'http://127.0.0.1:4592' };
-  delete env.DATABASE_URL;
+  for (const name of ['DATABASE_URL', 'POSTGRES_URL', 'MYSQL_URL', 'MARIADB_URL', 'MYSQL_DATABASE', 'MARIADB_DATABASE']) env[name] = ''; // never the database in server/.env
   server = spawn(process.execPath, ['src/index.js'], { cwd: root, env, stdio: ['ignore', 'ignore', 'ignore'] });
   for (let i = 0; i < 100; i += 1) { try { await fetch(`http://localhost:${port}/api/health`); break; } catch { await new Promise((r) => { setTimeout(r, 100); }); } }
   t.admin = (await api('POST', '/auth/login', null, { mobile: '9000000001', password: 'adminstart7', portal: 'superadmin' })).body.token;

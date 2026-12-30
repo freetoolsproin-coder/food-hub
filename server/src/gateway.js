@@ -19,6 +19,8 @@ async function call(path, body) {
 const same = (a, b) => { const x = Buffer.from(String(a)); const y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
 const sign = (text, secret) => createHmac('sha256', secret).update(text).digest('hex');
 const paise = (rupees) => Math.round(rupees * 100);
+const matches = (payment, orderId, amount) => payment?.order_id === orderId && payment.amount === paise(amount) && payment.currency === 'INR';
+export const isCaptured = (payment, orderId, amount) => matches(payment, orderId, amount) && payment.status === 'captured' && !payment.amount_refunded && typeof payment.id === 'string' && Boolean(payment.id);
 
 export const startPayment = (amount, receipt) => call('/orders', { amount: paise(amount), currency: 'INR', receipt });
 export const signatureOk = (orderId, paymentId, signature) => same(sign(`${orderId}|${paymentId}`, process.env.RAZORPAY_KEY_SECRET), signature);
@@ -27,9 +29,15 @@ export const webhookOk = (raw, signature) => Boolean(process.env.RAZORPAY_WEBHOO
 // The signature only proves who sent it. This asks the gateway itself whether the money was taken.
 export async function capturedPayment(paymentId, orderId, amount) {
   let p = await call(`/payments/${encodeURIComponent(paymentId)}`);
-  if (p.order_id !== orderId || p.amount !== paise(amount) || p.currency !== 'INR') return false;
+  if (!matches(p, orderId, amount)) return false;
   if (p.status === 'authorized') p = await call(`/payments/${encodeURIComponent(paymentId)}/capture`, { amount: p.amount, currency: 'INR' });
-  return p.status === 'captured';
+  return p.id === paymentId && isCaptured(p, orderId, amount);
+}
+
+export async function findCapturedOrderPayment(orderId, amount) {
+  const response = await call(`/orders/${encodeURIComponent(orderId)}/payments`);
+  if (!Array.isArray(response.items)) throw new Error('Invalid order payment list');
+  return response.items.find((payment) => isCaptured(payment, orderId, amount));
 }
 // Always refunds the whole payment, so asking twice can never send the money twice.
 export async function refundPayment(paymentId, amount) {

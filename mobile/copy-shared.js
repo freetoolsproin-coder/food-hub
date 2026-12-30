@@ -4,4 +4,4 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const from = path.join(__dirname, '..', 'shared');
-if (fs.existsSync(from)) for (const name of ['pricing.js', 'wallet.js', 'validation.js', 'menu-search.js', 'receipt.js']) fs.copyFileSync(path.join(from, name), path.join(__dirname, 'shared', name));
+if (fs.existsSync(from)) for (const name of ['pricing.js', 'wallet.js', 'validation.js', 'menu-search.js', 'receipt.js', 'payment.js']) fs.copyFileSync(path.join(from, name), path.join(__dirname, 'shared', name));

@@ -1,6 +1,7 @@
 // Small pieces shared by the customer, hotel and super admin screens.
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Star, X } from 'lucide-react';
+import { runStaffAction } from './staff-device.js';
 import { addDays, istDate } from '../../shared/pricing.js';
 
 export { addDays };
@@ -115,6 +116,7 @@ export function Stars({ value, onChange, label, size = 18 }) {
 }
 
 export function download(name, text, type = 'text/csv') {
+  if (runStaffAction('save', { name, type, data: text })) return;
   const url = URL.createObjectURL(new Blob([type === 'text/csv' ? '\ufeff' : '', text], { type }));
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);

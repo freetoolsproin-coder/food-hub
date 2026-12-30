@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Clock, Minus, Pause, Pencil, Play, Plus, Printer, Search, Trash2 } from 'lucide-react';
-import { Dialog, Empty, Field, Notice, go, lineDetail, money, plural, time, useLoad } from '../ui.jsx';
+import UpiQr from '../UpiQr.jsx';
+import { Check, Dialog, Empty, Field, Notice, go, lineDetail, money, plural, time, useLoad } from '../ui.jsx';
 import { requestId } from '../auth.js';
 import { NOTE_MAX, SPICE_LEVELS, computeBill, lineKey, parseLineKey, unitPrice } from '../../../shared/pricing.js';
 import { printBill, printKitchen } from './print.js';
@@ -173,9 +174,12 @@ function LineDialog({ line, onClose, onSave }) {
 
 function PayDialog({ bill, patch, total, hotel, lines, call, onClose, onDone }) {
   const [mode, setMode] = useState('Cash'); const [given, setGiven] = useState(''); const [split, setSplit] = useState({ Cash: '', UPI: '', Card: '' });
+  const [verifiedUpi, setVerifiedUpi] = useState(null);
   const [problem, setProblem] = useState(''); const [busy, setBusy] = useState(false);
   const id = useRef(requestId()); // the same id on every retry, so one sale is billed once
   const due = total.total;
+  const upiAmount = mode === 'UPI' ? due : mode === 'Split' ? Number(split.UPI) : 0;
+  const needsUpiCheck = upiAmount > 0 && verifiedUpi !== upiAmount;
   const splitSum = Object.values(split).reduce((s, x) => s + Number(x || 0), 0);
   const change = mode === 'Cash' && given !== '' ? Number(given) - due : 0;
   const notes = [...new Set([due, ...[50, 100, 200, 500].map((n) => Math.ceil(due / n) * n)])].filter((n) => n > 0).slice(0, 5);
@@ -184,6 +188,7 @@ function PayDialog({ bill, patch, total, hotel, lines, call, onClose, onDone }) 
     setProblem('');
     if (mode === 'Cash' && given !== '' && change < 0) { setProblem(`The customer still has to give ${money(-change)}`); return; }
     if (mode === 'Split' && Math.abs(splitSum - due) > 0.001) { setProblem(splitSum < due ? `${money(due - splitSum)} is still to be paid` : `That is ${money(splitSum - due)} too much`); return; }
+    if (needsUpiCheck) { setProblem('Check the incoming UPI transaction before saving'); return; }
     if (total.discount > 0 && bill.reason.trim().length < 3) { setProblem('Write why the discount was given'); return; }
     setBusy(true);
     try {
@@ -197,12 +202,12 @@ function PayDialog({ bill, patch, total, hotel, lines, call, onClose, onDone }) 
   }
   return <Dialog title="Take payment" onClose={onClose}><form onSubmit={submit}>
     <p className="due">{money(due)}</p>
-    <div className="seg four" role="group" aria-label="Paid by">{['Cash', 'UPI', 'Card', 'Split'].map((m) => <button type="button" key={m} aria-pressed={mode === m} onClick={() => { setMode(m); setProblem(''); }}>{m}</button>)}</div>
+    <div className="seg four" role="group" aria-label="Paid by">{['Cash', 'UPI', 'Card', 'Split'].map((m) => <button type="button" key={m} aria-pressed={mode === m} onClick={() => { setMode(m); setVerifiedUpi(null); setProblem(''); }}>{m}</button>)}</div>
     {mode === 'Cash' && <><Field label="Cash given (optional)"><input type="number" inputMode="decimal" min="0" step="any" value={given} onChange={(e) => setGiven(e.target.value)} /></Field><div className="chips">{notes.map((n) => <button type="button" key={n} aria-pressed={Number(given) === n} onClick={() => setGiven(String(n))}>{money(n)}</button>)}</div>{change > 0 && <p className="change">Give back <b>{money(change)}</b></p>}</>}
-    {mode === 'UPI' && <p className="tip">Check that the payment has arrived before you save the bill.</p>}
-    {mode === 'Split' && <div className="three">{['Cash', 'UPI', 'Card'].map((m) => <Field key={m} label={m}><input type="number" inputMode="decimal" min="0" step="any" value={split[m]} onChange={(e) => setSplit({ ...split, [m]: e.target.value })} /></Field>)}</div>}
+    {mode === 'Split' && <div className="three">{['Cash', 'UPI', 'Card'].map((m) => <Field key={m} label={m}><input type="number" inputMode="decimal" min="0" step="any" value={split[m]} onChange={(e) => { setSplit({ ...split, [m]: e.target.value }); if (m === 'UPI') setVerifiedUpi(null); }} /></Field>)}</div>}
+    {upiAmount > 0 && <><UpiQr hotel={hotel} amount={upiAmount} /><Check label={`I checked that ${money(upiAmount)} arrived in the hotel’s UPI account`} checked={!needsUpiCheck} onChange={(e) => setVerifiedUpi(e.target.checked ? upiAmount : null)} /></>}
     <details open={Boolean(bill.discount || bill.mobile)}><summary>Discount and customer details</summary>
       <div className="two"><Field label="Discount in ₹"><input type="number" min="0" max={total.subtotal} step="any" value={bill.discount} onChange={(e) => patch({ discount: e.target.value })} /></Field><Field label="Reason"><input value={bill.reason} maxLength={100} onChange={(e) => patch({ reason: e.target.value })} /></Field>
         <Field label="Customer name"><input value={bill.customer} maxLength={60} onChange={(e) => patch({ customer: e.target.value })} /></Field><Field label="Mobile number"><input type="tel" value={bill.mobile} maxLength={16} onChange={(e) => patch({ mobile: e.target.value })} /></Field></div></details>
-    <Notice>{problem}</Notice><button className="btn pay full" disabled={busy}>{busy ? 'Saving…' : 'Save bill'}</button></form></Dialog>;
+    <Notice>{problem}</Notice><button className="btn pay full" disabled={busy || needsUpiCheck}>{busy ? 'Saving…' : 'Save bill'}</button></form></Dialog>;
 }

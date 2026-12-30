@@ -48,6 +48,21 @@ Phones and tablets on the same Wi-Fi can open `http://<computer-ip>:5173`.
 ## Where the data is
 `server/data/db.json` (logins, menu, cash, coupons, wallet offers), `server/data/orders.jsonl` (bills, orders and ratings) and `server/data/ledger.jsonl` (every wallet credit and debit, top-up and online payment). A copy is made each day in `server/data/backups/` and kept for 14 days. Copy the `data` folder to a pen drive or cloud drive as well: the daily copies are on the same computer. Super admin > Activity > Download backup gives a readable copy without passwords.
 
+**MySQL or MariaDB:** set `MYSQL_DATABASE` in `server/.env` with `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER` and `MYSQL_PASSWORD`, and restart. The database and its tables are made by the app. The first time, everything in `server/data` is copied in, read back and compared; if one record differs, nothing is imported and the API window says why. The files in `server/data` stay as they were and are no longer updated. A daily copy goes to `server/data/backups/mysql-...`.
+
+| Tables | Hold |
+|---|---|
+| `fh_hotels`, `fh_dishes`, `fh_coupons` | Hotels, menu with prices and stock, coupons |
+| `fh_users`, `fh_user_addresses`, `fh_sessions`, `fh_login_attempts` | Logins (passwords are scrambled), addresses, who is signed in |
+| `fh_orders`, `fh_order_items`, `fh_order_payments`, `fh_order_status` | Bills and online orders, their items, payments and steps |
+| `fh_wallet_entries`, `fh_wallet_topups`, `fh_online_payments` | Wallet lines, top-ups, Razorpay payments |
+| `fh_cash_shifts`, `fh_cash_entries`, `fh_stock_log`, `fh_activity` | Cash drawer, stock changes, activity |
+| `fh_settings`, `fh_counters`, `fh_meta` | Wallet offers, bill numbers, version |
+
+Times in the tables are India time. `extra` holds small details without their own column. Read the tables as you like, but change prices, bills and wallets in the app: it keeps the data in memory, so an edit made directly in MySQL only shows after a restart. The older `foodhub_state`, `foodhub_orders` and `foodhub_ledger` tables, if you have them, are only read once and then left alone.
+
+`cd server` then `npm run import:mysql` compares `server/data` with MySQL and shows the counts. `npm run import:mysql -- --add` adds logins, orders and wallets that MySQL does not have. It never replaces anything. To go back to files, empty `MYSQL_DATABASE`; bills made in MySQL are not copied back.
+
 **Sales as CSV:** Hotel > Sales or Super admin > Sales, choose the dates, then *Download as CSV*: all bills, the items on each bill, or item totals. Up to one year at a time. Cancelled bills are included and marked *No* under *Counts as sale*.
 
 ## Before you put it on the internet
@@ -66,7 +81,9 @@ Put these in `server/.env` on the computer, or in Vercel > Settings > Environmen
 
 **Reset codes by email, free with Gmail:** turn on 2-Step Verification for the Google account, make an *app password* (myaccount.google.com/apppasswords), then set `SMTP_HOST=smtp.gmail.com`, `SMTP_USER=<your gmail>` and `SMTP_PASS=<the app password>`. Set `SUPERADMIN_EMAIL` and `HOTEL_EMAIL` so those logins can reset by email too. Resend (`RESEND_API_KEY`, `MAIL_FROM`) also works.
 
-**Card and UPI payments:** make a Razorpay account and set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. In the Razorpay dashboard add a webhook to `https://<your site>/api/payments/webhook` for the event `payment.captured`, and put its secret in `RAZORPAY_WEBHOOK_SECRET`. Try it with the test keys first.
+**Card and UPI payments:** make a Razorpay account and set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. In the Razorpay dashboard add a webhook to `https://<your site>/api/payments/webhook` for the event `payment.captured`, and put its secret in `RAZORPAY_WEBHOOK_SECRET`. Try the capture and webhook flow with the test keys first. Enable automatic capture and UPI in Razorpay. Checkout shows a supported UPI app or a scan-to-pay QR depending on the device and the merchant configuration. Verify the actual QR and app handoff with the merchant account before rollout. [Razorpay Checkout setup](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps/)
+
+**Direct UPI QR:** Set the merchant UPI ID under Hotel > Settings. **Show UPI QR** is available for counter payments, order handoff and direct wallet top-ups. Customers verify the recipient and amount in their UPI app. Staff match the incoming transaction before marking a bill or order paid. Wallet top-ups still require the customer’s 12-digit UPI reference and staff approval.
 
 ## Put it on Vercel
 1. Vercel > your project > **Storage** > create a **Neon** database (pick the region nearest to India, for example Singapore) and connect it to the project. This adds `DATABASE_URL`.
@@ -85,4 +102,4 @@ Neon's free plan has a monthly limit on running time. A hotel screen that is ope
 - **Google Play:** `cd mobile`, then `npm run build:store`. Raise `version` and `versionCode` in `mobile/app.json` for each update.
 
 ## Test
-`cd server` then `npm test`. It uses an empty temporary data folder, never your real data. `TEST_DATABASE_URL=<an empty database> node --test` also tests the database mode (`TEST_WALLET_DATABASE_URL` for the wallet tests).
+`cd server` then `npm test`. It uses an empty temporary data folder, never your real data. `TEST_DATABASE_URL=<an empty database> node --test` also tests the database mode (`TEST_WALLET_DATABASE_URL` for the wallet tests). Both take a `postgres://` or `mysql://` address. `TEST_MYSQL_URL=mysql://user:password@127.0.0.1:3306 node --test test/mysql.test.js` tests the MySQL tables and the import in databases of its own.

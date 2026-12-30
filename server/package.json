@@ -5,12 +5,15 @@
   "scripts": {
     "dev": "node --watch-path=src --watch-path=../shared src/index.js",
     "start": "node src/index.js",
+    "import:mysql": "node src/import-mysql.js",
     "test": "node --test"
   },
   "dependencies": {
     "cors": "^2.8.5",
     "express": "^4.21.2",
+    "mysql2": "^3.16.0",
     "nodemailer": "^7.0.13",
-    "pg": "^8.16.0"
+    "pg": "^8.16.0",
+    "qrcode": "^1.5.4"
   }
 }

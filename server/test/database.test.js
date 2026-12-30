@@ -1,5 +1,5 @@
-// Two copies of the API sharing one Postgres database, as on Vercel.
-// Run: TEST_DATABASE_URL=postgres://... node --test test/database.test.js  (use an EMPTY database)
+// Two copies of the API sharing one database, as on Vercel.
+// Run: TEST_DATABASE_URL=postgres://... or mysql://... node --test test/database.test.js  (use an EMPTY database)
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -7,10 +7,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const url = process.env.TEST_DATABASE_URL;
+const kind = url?.startsWith('mysql') ? 'MYSQL_URL' : 'DATABASE_URL';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const servers = {};
 async function start(port, extra = {}) {
-  const env = { ...process.env, PORT: String(port), DATA_DIR: '/nonexistent', SUPERADMIN_MOBILE: '9811111101', SUPERADMIN_PIN: '482913', HOTEL_MOBILE: '9811111102', HOTEL_PIN: '592814', DATABASE_URL: url || '', ...extra };
+  const env = { ...process.env, PORT: String(port), DATA_DIR: '/nonexistent', SUPERADMIN_MOBILE: '9811111101', SUPERADMIN_PIN: '482913', HOTEL_MOBILE: '9811111102', HOTEL_PIN: '592814', MYSQL_URL: '', MYSQL_DATABASE: '', MARIADB_URL: '', MARIADB_DATABASE: '', DATABASE_URL: '', [kind]: url || '', ...extra };
   servers[port] = spawn(process.execPath, ['src/index.js'], { cwd: root, env, stdio: ['ignore', 'ignore', 'inherit'] });
   for (let i = 0; i < 100; i += 1) { try { await fetch(`http://localhost:${port}/api/health`); return; } catch { await new Promise((r) => setTimeout(r, 100)); } }
 }
@@ -52,6 +53,6 @@ test('a new copy finds everything', { skip: !url }, async () => {
 });
 
 test('an unreachable database gives a clear error', { skip: !url }, async () => {
-  await start(4573, { DATABASE_URL: 'postgres://nobody:x@127.0.0.1:1/none' });
+  await start(4573, { [kind]: `${kind === 'MYSQL_URL' ? 'mysql' : 'postgres'}://nobody:x@127.0.0.1:1/none` });
   assert.equal((await api(4573, 'GET', '/foods')).status, 503);
 });

@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import UpiQr from '../UpiQr.jsx';
 import { ENTRY_NAMES, topUpOffer, upiLink, validateUtr } from '../../../shared/wallet.js';
 import { payOnline, requestId } from '../pay.js';
 import { Dialog, Empty, Field, Notice, day, dayTime, go, money, plural, useLoad } from '../ui.jsx';
@@ -22,12 +23,12 @@ export default function WalletPage({ session, hotel, toast }) {
   const r = d.rules; const offer = topUpOffer(amount, r, d.standing);
   const picks = [...new Set([...(d.standing.first && r.firstBonus ? [r.firstAmount] : []), ...r.tiers.map((t) => t.amount)])].sort((a, b) => a - b).slice(0, 6);
   const wrong = !/^\d+$/.test(amount) || Number(amount) < r.minTopup || Number(amount) > r.maxTopup ? `Enter ${money(r.minTopup)} to ${money(r.maxTopup)}, in whole rupees` : '';
-  async function add() {
+  async function add(upi = false) {
     if (wrong) { setBad(wrong); return; }
     setBad('');
     if (!d.onlinePayment) { setPaying(true); return; }
     setBusy(true);
-    try { const p = await payOnline({ call, user, purpose: 'topup', amount: Number(amount), hotelId: hotel.id }); toast.show(`${money(p.amount + p.bonus)} added to your wallet`); } catch (e) { toast.fail(e); } finally { setBusy(false); w.reload(); }
+    try { const p = await payOnline({ call, user, purpose: 'topup', amount: Number(amount), hotelId: hotel.id, upi }); toast.show(`${money(p.amount + p.bonus)} added to your wallet`); } catch (e) { toast.fail(e); } finally { setBusy(false); w.reload(); }
   }
   return <div className="cust-page wallet-page"><h1>Wallet</h1>
     <section className="purse"><small>You can spend</small><p className="amount">{money(d.total)}</p>
@@ -38,7 +39,7 @@ export default function WalletPage({ session, hotel, toast }) {
         <div className="offers-pick" role="group" aria-label="Amounts">{picks.map((a) => { const o = topUpOffer(a, r, d.standing); return <button type="button" key={a} aria-pressed={Number(amount) === a} onClick={() => { setAmount(String(a)); setBad(''); }}><b>{money(a)}</b><span>{o.bonus ? `Get ${money(o.get)}` : 'No bonus'}</span></button>; })}</div>
         <Field label="Or another amount (₹)" error={bad}><input inputMode="numeric" value={amount} maxLength={5} onChange={(e) => { setAmount(e.target.value.replace(/\D/g, '')); setBad(''); }} /></Field>
         {!wrong && <p className="gets"><span>You get{offer.bonus > 0 && <small>{offer.why}: {money(offer.bonus)} extra, use within {r.bonusDays} days</small>}{offer.capped && <small>You have reached this month’s bonus limit of {money(r.bonusMonthCap)}</small>}</span><b>{money(offer.get)}</b></p>}
-        <button className="btn pay full" disabled={busy} onClick={add}>{busy ? 'Please wait…' : `Add ${wrong ? 'money' : money(amount)}`}</button></>}
+        <button className="btn pay full" disabled={busy} onClick={() => add()}>{busy ? 'Please wait…' : `Add ${wrong ? 'money' : money(amount)}`}</button>{d.onlinePayment && <button type="button" className="btn ghost full" disabled={busy || Boolean(wrong)} onClick={() => add(true)}>Add money by UPI app or QR</button>}</>}
       {d.pending.map((t) => <div className="notice info" key={t.id}>{t.status === 'pending' ? <><b>{money(t.amount)} waiting.</b> {t.method === 'UPI' ? 'The hotel is checking your UPI payment.' : 'Pay the cash at the counter to get it.'} <button type="button" className="text" onClick={() => call(`/wallet/topups/${t.id}/withdraw`, { method: 'POST', body: {} }).then(w.reload, toast.fail)}>Cancel request</button></> : <><b>{money(t.amount)} not added.</b> {t.reason}</>}</div>)}</section>
     <section className="panel2"><h2>Your benefits</h2>
       <p><b>{d.level.name} customer.</b> {plural(d.standing.orders, 'order')} in the last 30 days.{d.level.extra > 0 && ` You get ${d.level.extra}% extra on every top-up offer.`}</p>
@@ -63,6 +64,6 @@ function PayHotel({ call, hotel, toast, amount, onClose, onDone }) {
   }
   return <Dialog title={`Add ${money(amount)}`} onClose={onClose}><form onSubmit={send}>
     {hotel.upiId && <div className="seg" role="group" aria-label="Pay by">{[['UPI', 'UPI'], ['Cash', 'Cash at the counter']].map(([k, l]) => <button key={k} type="button" aria-pressed={method === k} onClick={() => { setMethod(k); setBad(''); }}>{l}</button>)}</div>}
-    {method === 'UPI' ? <><ol className="next"><li>Pay {money(amount)} to <b>{hotel.upiId}</b> <button type="button" className="text" onClick={() => navigator.clipboard?.writeText(hotel.upiId).then(() => toast.show('UPI ID copied'))}>Copy</button><br /><a className="btn ghost sm" href={upiLink(hotel.upiId, hotel.name, amount, 'Wallet')}>Open UPI app on this phone</a></li><li>Copy the 12-digit UPI reference number (UTR) from the payment and enter it here.</li></ol><Field label="UPI reference number" error={bad}><input inputMode="numeric" value={utr} onChange={(e) => { setUtr(e.target.value.replace(/\D/g, '').slice(0, 12)); setBad(''); }} placeholder="12 digits" /></Field></> : <><p>Pay {money(amount)} in cash at {hotel.name}. The staff find your request by your mobile number and add the money at once.</p><Notice>{bad}</Notice></>}
-    <button className="btn full" disabled={busy}>{method === 'UPI' ? 'I have paid' : 'Send request'}</button></form></Dialog>;
+    {method === 'UPI' ? <><UpiQr hotel={hotel} amount={amount} /><ol className="next"><li>Pay {money(amount)} to <b>{hotel.upiId}</b> <button type="button" className="text" onClick={() => navigator.clipboard?.writeText(hotel.upiId).then(() => toast.show('UPI ID copied'))}>Copy</button><br /><a className="btn ghost sm" href={upiLink(hotel.upiId, hotel.name, amount, 'Wallet')}>Open UPI app on this phone</a></li><li>Copy the 12-digit UPI reference number (UTR) from the payment and enter it here.</li></ol><Field label="UPI reference number" error={bad}><input inputMode="numeric" value={utr} onChange={(e) => { setUtr(e.target.value.replace(/\D/g, '').slice(0, 12)); setBad(''); }} placeholder="12 digits" /></Field></> : <><p>Pay {money(amount)} in cash at {hotel.name}. The staff find your request by your mobile number and add the money at once.</p><Notice>{bad}</Notice></>}
+    <button className="btn full" disabled={busy}>{method === 'UPI' ? 'Submit for verification' : 'Send request'}</button></form></Dialog>;
 }

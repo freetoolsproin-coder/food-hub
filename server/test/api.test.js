@@ -13,7 +13,8 @@ const port = 4567;
 const env = { ...process.env, PORT: String(port), DATA_DIR: dir, SUPERADMIN_MOBILE: '9000000001', SUPERADMIN_PIN: '482913', HOTEL_MOBILE: '9000000002', HOTEL_PIN: '592814' };
 // With TEST_DATABASE_URL these tests run on that (empty) database instead of files.
 const database = process.env.TEST_DATABASE_URL;
-if (database) env.DATABASE_URL = database; else delete env.DATABASE_URL;
+for (const name of ['DATABASE_URL', 'POSTGRES_URL', 'MYSQL_URL', 'MARIADB_URL', 'MYSQL_DATABASE', 'MARIADB_DATABASE']) env[name] = ''; // never the database in server/.env
+if (database) env[database.startsWith('mysql') ? 'MYSQL_URL' : 'DATABASE_URL'] = database;
 let server;
 async function start() {
   server = spawn(process.execPath, ['src/index.js'], { cwd: root, env, stdio: ['ignore', 'ignore', 'inherit'] });

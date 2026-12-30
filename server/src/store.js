@@ -5,22 +5,27 @@
 //   data/ledger.jsonl  wallet credits, debits, top-ups and online payments, kept the same way
 //   data/backups/      a copy of these files, made once a day at the first save
 //
-// With DATABASE_URL set (needed on Vercel) the same data lives in a Postgres database instead,
-// shared by every copy of the server. See withStore() at the end of this file.
+// With DATABASE_URL set, data lives in Postgres. With MYSQL_DATABASE set, data lives in
+// MySQL, in one table per kind of record (mysql.js).
+// Shared database copies keep their data synchronized. See withStore() at the end of this file.
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { restaurants as seedRestaurants, foods as seedFoods, foodExtras, isWrongPhoto, CATALOGUE_VERSION } from '../../shared/catalogue.js';
 import { SEED_COUPONS, istDate } from '../../shared/pricing.js';
 import { DEFAULT_WALLET } from '../../shared/wallet.js';
+import { forget, openMysql, readOldTables, readOrders, readRecords, readState, writeOrders, writeRecords, writeState } from './mysql.js';
 
 const serverDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const envNames = Object.keys(process.env).filter((name) => process.env[name]);
 const databaseUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL
   || process.env[envNames.find((name) => name.endsWith('_DATABASE_URL')) || envNames.find((name) => name.endsWith('_POSTGRES_URL'))] || '';
+const mysqlUrl = process.env.MYSQL_URL || process.env.MARIADB_URL || '';
+const mysqlDatabase = process.env.MYSQL_DATABASE || process.env.MARIADB_DATABASE || '';
+export const databaseKind = mysqlUrl || mysqlDatabase ? 'mysql' : databaseUrl ? 'postgres' : 'file';
 // 'none': on Vercel without a database. The menu can be read, but nothing may be saved,
 // because files there vanish and logins or bills would be lost.
-export const storage = databaseUrl ? 'database' : process.env.VERCEL ? 'none' : 'file';
+export const storage = databaseKind !== 'file' ? 'database' : process.env.VERCEL ? 'none' : 'file';
 export const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(serverDir, 'data');
 const dataFile = path.join(dataDir, 'db.json');
 const ordersFile = path.join(dataDir, 'orders.jsonl');
@@ -262,10 +267,186 @@ async function inDatabase(write, work) {
   }
 }
 
+// ---------- MySQL / MariaDB: one table per kind of record, see mysql.js ----------
+let mysqlPool;
+async function getMysqlPool() {
+  if (mysqlPool) return mysqlPool;
+  let settings;
+  if (mysqlUrl) {
+    settings = { uri: mysqlUrl, database: decodeURIComponent(new URL(mysqlUrl).pathname.slice(1)) };
+  } else {
+    settings = {
+      host: process.env.MYSQL_HOST || process.env.MARIADB_HOST || '127.0.0.1',
+      port: Number(process.env.MYSQL_PORT || process.env.MARIADB_PORT || 3306),
+      database: mysqlDatabase,
+      user: process.env.MYSQL_USER || process.env.MARIADB_USER || 'root',
+      password: process.env.MYSQL_PASSWORD || process.env.MARIADB_PASSWORD || '',
+    };
+  }
+  mysqlPool = await openMysql(settings);
+  return mysqlPool;
+}
+export const closeStore = async () => { await mysqlPool?.end(); mysqlPool = null; };
+
+// What the local data files held when the server started, for the import.
+const hasFiles = existsSync(dataFile);
+const files = databaseKind === 'mysql' ? structuredClone({ db, orders, ledger }) : null;
+
+function fill(list, index, items) {
+  list.length = 0; index.clear();
+  for (const item of items) { list.push(item); index.set(item.id, item); }
+  list.sort(byTime);
+}
+
+// Adds what the local files have and the database does not. Nothing in the database is changed or
+// replaced. Records that would clash with newer ones are left out and named in the answer.
+export function addFromFiles() {
+  const added = { logins: 0, orders: 0, wallet: 0, activity: 0 };
+  const skipped = [];
+  if (!hasFiles) return { added, skipped, found: false };
+  const from = structuredClone(files);
+  const sameLogin = new Map(); // login id in the files -> login id in the database
+  for (const user of from.db.users) {
+    if (db.users.some((u) => u.id === user.id)) continue;
+    const twin = db.users.find((u) => (user.mobile && u.mobile === user.mobile) || (user.email && u.email === user.email));
+    if (twin && twin.role === user.role) { sameLogin.set(user.id, twin.id); continue; }
+    if (twin) { skipped.push(`login ${user.name}: its mobile or email belongs to another login`); continue; }
+    db.users.push(user); added.logins += 1;
+  }
+  const mine = (r) => (sameLogin.has(r.userId) ? { ...r, userId: sameLogin.get(r.userId) } : r);
+  // Wallet balances depend on every line, so a wallet is only added whole.
+  const wallets = new Set(ledger.map((r) => r.userId));
+  const clash = new Set();
+  for (const record of from.ledger.map(mine)) {
+    if (ledgerIndex.has(record.id)) continue;
+    if (wallets.has(record.userId)) { clash.add(record.userId); continue; }
+    saveRecord(record); added.wallet += 1;
+  }
+  for (const id of clash) skipped.push(`wallet of ${db.users.find((u) => u.id === id)?.name || id}: it already has newer lines in the database`);
+  for (const order of from.orders.map(mine)) {
+    if (orderIndex.has(order.id)) continue;
+    if (order.billNo && orders.some((o) => o.hotelId === order.hotelId && o.billNo === order.billNo)) { skipped.push(`bill ${order.billNo}: another bill has this number`); continue; }
+    saveOrder(order); added.orders += 1;
+  }
+  orders.sort(byTime); ledger.sort(byTime);
+  for (const [key, value] of Object.entries(from.db.counters)) if (key.startsWith('bill:')) db.counters[key] = Math.max(value, db.counters[key] || 0);
+  for (const name of ['audit', 'stockLog']) {
+    const have = new Set(db[name].map((x) => canonical(x)));
+    for (const line of from.db[name]) if (!have.has(canonical(line))) { db[name].push(line); added.activity += 1; }
+  }
+  // These can be deleted in the app on purpose, so they are only reported.
+  for (const [name, label, key] of [['restaurants', 'hotel', 'id'], ['foods', 'dish', 'id'], ['coupons', 'coupon', 'code'], ['shifts', 'cash shift', 'id']]) {
+    for (const x of from.db[name]) if (!db[name].some((y) => y[key] === x[key])) skipped.push(`${label} ${x.name || x.code || x.openedAt}: not in the database, perhaps deleted there`);
+  }
+  if (Object.values(added).some(Boolean)) save();
+  return { added, skipped, found: true };
+}
+
+const canonical = (value) => JSON.stringify(value, (_key, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
+
+// First use of an empty database: copies everything in, reads it all back and compares. If a single
+// record differs the whole import is undone and the error says which one.
+async function firstImport(connection) {
+  const old = await readOldTables(connection);
+  if (old) replaceState(old.db); else replaceState(structuredClone(files.db));
+  fill(orders, orderIndex, old ? old.orders : structuredClone(files.orders));
+  fill(ledger, ledgerIndex, old ? old.ledger : structuredClone(files.ledger));
+  const extra = old ? addFromFiles() : null;
+  const source = old ? 'older JSON tables' : hasFiles ? 'server/data files' : 'sample menu';
+  forget();
+  await writeState(connection, db);
+  await writeOrders(connection, orders, 1);
+  await writeRecords(connection, ledger, 1);
+  const back = await readState(connection);
+  const check = (label, before, after) => {
+    const a = new Map(before); const b = new Map(after);
+    for (const [key, value] of a) if (!b.has(key) || canonical(value) !== canonical(b.get(key))) throw new Error(`Import stopped, nothing was changed: ${label} ${key} did not copy exactly`);
+    if (a.size !== b.size) throw new Error(`Import stopped, nothing was changed: ${label} has ${b.size} records instead of ${a.size}`);
+  };
+  for (const [name, value] of Object.entries(db)) check(name, value && typeof value === 'object' ? Object.entries(value) : [[name, value]], back[name] && typeof back[name] === 'object' ? Object.entries(back[name]) : [[name, back[name]]]);
+  const byId = (list) => list.map((x) => [x.id, x]);
+  check('order', byId(orders), byId(await readOrders(connection, 0)));
+  check('wallet record', byId(ledger), byId(await readRecords(connection, 0)));
+  await connection.query('UPDATE fh_meta SET version = 1, imported_from = ?, imported_at = ? WHERE id = 1', [source, new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 23).replace('T', ' ')]);
+  console.log(`MySQL: imported from ${source} and checked: ${db.foods.length} dishes, ${db.users.length} logins, ${orders.length} orders, ${ledger.length} wallet and payment records.`);
+  for (const line of extra?.skipped || []) console.log(`MySQL: left out ${line}`);
+}
+
+async function mysqlPull(connection, latest) {
+  if (latest === version) return;
+  if (version === -1) { fill(orders, orderIndex, []); fill(ledger, ledgerIndex, []); }
+  for (const [items, list, index] of [[await readOrders(connection, version), orders, orderIndex], [await readRecords(connection, version), ledger, ledgerIndex]]) {
+    for (const item of items) {
+      if (index.has(item.id)) list[list.findLastIndex((entry) => entry.id === item.id)] = item; else list.push(item);
+      index.set(item.id, item);
+    }
+    if (items.length) list.sort(byTime);
+  }
+  replaceState(await readState(connection));
+  version = latest;
+}
+
+async function inMysql(write, work) {
+  const p = await getMysqlPool();
+  if (!write && version !== -1) {
+    const [[now]] = await p.query('SELECT version FROM fh_meta WHERE id = 1');
+    if (Number(now?.version) === version) return work();
+  }
+  const connection = await p.getConnection();
+  let broken = false;
+  try {
+    await connection.beginTransaction();
+    const [[state]] = await connection.query(`SELECT version FROM fh_meta WHERE id = 1${write ? ' FOR UPDATE' : ''}`);
+    let latest = Number(state?.version || 0);
+    if (!latest) {
+      if (!write) throw new Error('The database is empty');
+      changed = false; changedOrders.clear(); changedRecords.clear();
+      await firstImport(connection);
+      latest = 1; version = -1;
+    }
+    await mysqlPull(connection, latest);
+    changed = false; changedOrders.clear(); changedRecords.clear();
+    const result = await work();
+    if (changed) {
+      if (!write) throw new Error('A read request tried to save');
+      await writeOrders(connection, [...changedOrders], version + 1);
+      await writeRecords(connection, [...changedRecords], version + 1);
+      await writeState(connection, db);
+      await connection.query('UPDATE fh_meta SET version = ? WHERE id = 1', [version + 1]);
+    }
+    await connection.commit();
+    if (changed) { version += 1; copyOncePerDay(); }
+    return result;
+  } catch (error) {
+    version = -1; // memory may differ from the database now: load everything again next time
+    await connection.rollback().catch(() => { broken = true; });
+    throw error;
+  } finally {
+    changed = false; changedOrders.clear(); changedRecords.clear();
+    if (broken) connection.destroy(); else connection.release();
+  }
+}
+
+// The daily copy in data/backups, in the same form as the data files, also when the data is in MySQL.
+function copyOncePerDay() {
+  const today = istDate(new Date());
+  if (process.env.VERCEL || backedUpOn === today) return;
+  backedUpOn = today;
+  try {
+    mkdirSync(backupDir, { recursive: true });
+    const lines = (list) => list.map((x) => `${JSON.stringify(x)}\n`).join('');
+    for (const [name, ext, content] of [['mysql-db', 'json', JSON.stringify(db)], ['mysql-orders', 'jsonl', lines(orders)], ['mysql-ledger', 'jsonl', lines(ledger)]]) {
+      const target = path.join(backupDir, `${name}-${today}.${ext}`);
+      if (!existsSync(target)) writeFileSync(target, content);
+      for (const f of readdirSync(backupDir).filter((x) => x.startsWith(`${name}-`)).sort().slice(0, -KEEP_BACKUPS)) unlinkSync(path.join(backupDir, f));
+    }
+  } catch (error) { console.warn(`Daily backup failed: ${error.message}`); }
+}
+
 // Runs one request's work with the latest data. Requests in one copy of the server take turns.
 export function withStore(write, work) {
   if (storage !== 'database') return Promise.resolve().then(work);
-  const turn = queue.then(() => inDatabase(write, work));
+  const turn = queue.then(() => databaseKind === 'mysql' ? inMysql(write, work) : inDatabase(write, work));
   queue = turn.catch(() => {});
   return turn;
 }

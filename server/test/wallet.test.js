@@ -19,7 +19,9 @@ const gateway = http.createServer((req, res) => {
   let raw = ''; req.on('data', (c) => { raw += c; }).on('end', () => {
     const body = raw ? JSON.parse(raw) : {}; const say = (code, x) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(x)); };
     if (req.url === '/orders') return say(200, { id: `order_${body.receipt}`, amount: body.amount });
-    const [, , id, action] = req.url.split('/'); const p = payments.get(id);
+    const [, resource, id, action] = req.url.split('/');
+    if (resource === 'orders' && action === 'payments') return say(200, { items: [...payments.values()].filter((p) => p.order_id === id) });
+    const p = payments.get(id);
     if (!p) return say(404, { error: { description: 'no such payment' } });
     if (action === 'capture') { p.status = 'captured'; return say(200, p); }
     if (action === 'refund') { if (refundsDown || p.amount_refunded) return say(400, { error: { description: 'refused' } }); p.amount_refunded = body.amount; return say(200, { id: 'rfnd_1' }); }
@@ -34,7 +36,9 @@ const mail = net.createServer((s) => {
 let server;
 const env = { ...process.env, PORT: String(port), DATA_DIR: mkdtempSync(path.join(tmpdir(), 'foodhub-w-')), SUPERADMIN_MOBILE: '9000000001', SUPERADMIN_PASSWORD: 'adminstart7', HOTEL_MOBILE: '9000000002', HOTEL_PASSWORD: 'hotelstart7',
   RAZORPAY_KEY_ID: 'rzp_test_x', RAZORPAY_KEY_SECRET: SECRET, RAZORPAY_WEBHOOK_SECRET: HOOK, RAZORPAY_URL: 'http://127.0.0.1:4582', SMTP_HOST: '127.0.0.1', SMTP_PORT: '4583', SMTP_USER: 'a@b.co', SMTP_PASS: 'x' };
-if (process.env.TEST_WALLET_DATABASE_URL) env.DATABASE_URL = process.env.TEST_WALLET_DATABASE_URL; else delete env.DATABASE_URL;
+for (const name of ['DATABASE_URL', 'POSTGRES_URL', 'MYSQL_URL', 'MARIADB_URL', 'MYSQL_DATABASE', 'MARIADB_DATABASE']) env[name] = ''; // never the database in server/.env
+const database = process.env.TEST_WALLET_DATABASE_URL;
+if (database) env[database.startsWith('mysql') ? 'MYSQL_URL' : 'DATABASE_URL'] = database;
 async function api(method, url, token, body, headers = {}) {
   const res = await fetch(`http://localhost:${port}/api${url}`, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers }, ...(body ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {}) });
   return { status: res.status, body: await res.json() };
@@ -144,11 +148,25 @@ const payOnline = async (body) => {
   payments.set(id, { id, order_id: p.gatewayOrderId, amount: p.amount * 100, currency: 'INR', status: 'authorized', amount_refunded: 0 });
   return { ...p, gatewayPaymentId: id, signature: createHmac('sha256', SECRET).update(`${p.gatewayOrderId}|${id}`).digest('hex') };
 };
+test('UPI QR uses the configured hotel and rejects invalid amounts', async () => {
+  const result = await api('POST', '/restaurants/mahalaxmi/upi-qr', null, { amount: '25.50' });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.upiId, 'shop@upi');
+  assert.equal(result.body.amount, 25.5);
+  assert.match(result.body.image, /^data:image\/png;base64,iVBORw0KGgo/);
+  const other = await api('POST', '/restaurants/mahalaxmi/upi-qr', null, { amount: '25.51' });
+  assert.notEqual(result.body.image, other.body.image);
+  for (const amount of ['0', '1e1', '1.001', '100001', ['25', '30']]) {
+    assert.equal((await api('POST', '/restaurants/mahalaxmi/upi-qr', null, { amount })).status, 400);
+  }
+  assert.equal((await api('POST', '/restaurants/unknown/upi-qr', null, { amount: '25' })).status, 404);
+});
+
 test('online top-up is checked, and counted once even with the webhook', async () => {
   const p = await payOnline({ purpose: 'topup', amount: 1000 });
   assert.equal((await api('POST', `/payments/${p.id}/confirm`, t.ravi, { gatewayPaymentId: p.gatewayPaymentId, signature: 'x'.repeat(64) })).status, 400);
   assert.equal((await api('POST', `/payments/${p.id}/confirm`, t.sita, p)).status, 404);
-  const hook = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: p.gatewayPaymentId, order_id: p.gatewayOrderId, amount: 100000 } } } });
+  const hook = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: p.gatewayPaymentId, order_id: p.gatewayOrderId, amount: 100000, currency: 'INR', status: 'captured' } } } });
   assert.equal((await api('POST', '/payments/webhook', null, hook, { 'X-Razorpay-Signature': 'bad' })).status, 400);
   const good = { 'X-Razorpay-Signature': createHmac('sha256', HOOK).update(hook).digest('hex') };
   const all = await Promise.all([api('POST', `/payments/${p.id}/confirm`, t.ravi, p), api('POST', '/payments/webhook', null, hook, good), api('POST', `/payments/${p.id}/confirm`, t.ravi, p)]);
@@ -171,7 +189,19 @@ test('online order: refund to the wallet, to the source, or moved to the source 
   assert.equal((await api('GET', '/hotel/wallet', t.hotel)).body.refunds.length, 1);
   refundsDown = false;
   assert.equal((await api('POST', `/hotel/orders/${c.id}/refund`, t.hotel, {})).body.refund.status, 'done');
-  const d = await payOnline({ purpose: 'order', amount: 260 }); await api('POST', `/payments/${d.id}/confirm`, t.ravi, d);
+  const d = await payOnline({ purpose: 'order', amount: 260 });
+  const check = (token = t.ravi) => api('POST', `/payments/${d.id}/check`, token, {});
+  assert.equal((await check(t.sita)).status, 404);
+  assert.equal((await check()).body.status, 'created', 'an authorization is still unpaid');
+  const captured = payments.get(d.gatewayPaymentId);
+  Object.assign(captured, { status: 'captured', amount: 25900 });
+  assert.equal((await check()).body.status, 'created', 'a mismatched amount is not settled');
+  Object.assign(captured, { amount: 26000, currency: 'USD' });
+  assert.equal((await check()).body.status, 'created', 'a mismatched currency is not settled');
+  Object.assign(captured, { currency: 'INR', amount_refunded: 26000 });
+  assert.equal((await check()).body.status, 'created', 'a refunded payment is not settled');
+  Object.assign(captured, { amount_refunded: 0 });
+  assert.equal((await check()).body.status, 'paid', 'a captured payment can be recovered without the callback');
   assert.equal((await api('POST', `/payments/${d.id}/keep`, t.ravi, {})).status, 200); assert.equal((await api('POST', `/payments/${d.id}/keep`, t.ravi, {})).status, 409);
   assert.equal((await wallet()).cash, 1260);
 });
