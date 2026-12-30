@@ -22,9 +22,10 @@ export const SEED_COUPONS = [
 ];
 
 // Returns { discount, freeDelivery, error }. error is '' when the coupon applies.
-export function checkCoupon(coupon, subtotal) {
+export function checkCoupon(coupon, subtotal, isDelivery = true) {
   const none = { discount: 0, freeDelivery: false };
   if (!coupon) return { ...none, error: 'This coupon code is not valid' };
+  if (coupon.type === 'delivery' && !isDelivery) return { ...none, error: `${coupon.code} is only for delivery orders` };
   if (coupon.active === false) return { ...none, error: `${coupon.code} is no longer available` };
   if (coupon.expiresOn && istDate(new Date()) > coupon.expiresOn) return { ...none, error: `${coupon.code} has expired` };
   if (coupon.perCustomer && (coupon.usedByMe || 0) >= coupon.perCustomer) return { ...none, error: `You have already used ${coupon.code}` };
@@ -42,7 +43,7 @@ export const gstRateOf = (hotel) => (hotel?.gstin ? Number(hotel.gstRate ?? 5) :
 //   coupon: a coupon object (online); manualDiscount: rupees off (counter); isDelivery: add the delivery fee.
 export function computeBill({ subtotal, hotel, coupon = null, manualDiscount = 0, isDelivery = false }) {
   const items = round2(subtotal);
-  const applied = coupon ? checkCoupon(coupon, items) : null;
+  const applied = coupon ? checkCoupon(coupon, items, isDelivery) : null;
   const valid = Boolean(applied && !applied.error);
   const discount = round2(Math.min(items, (valid ? applied.discount : 0) + Math.max(0, Number(manualDiscount) || 0)));
   const fee = isDelivery && items > 0 ? Number(hotel?.fee) || 0 : 0;
@@ -88,6 +89,18 @@ export function parseLineKey(key) {
   } catch {
     return { foodId: key.slice(0, at), addons: [], spice: '', note: '' };
   }
+}
+
+// Update a line without changing its quantity, extras or spice selection.
+export function withCartLineNote(lines, key, note) {
+  const { foodId, ...options } = parseLineKey(key);
+  const nextKey = lineKey(foodId, { ...options, note });
+  if (!lines[key] || nextKey === key) return lines;
+  const qty = lines[key] + (lines[nextKey] || 0);
+  if (qty > 99) return null;
+  const next = { ...lines, [nextKey]: qty };
+  delete next[key];
+  return next;
 }
 
 // ---------- Indian time ----------

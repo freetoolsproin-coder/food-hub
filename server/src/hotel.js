@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { db, findRecord, orders, save, saveOrder, saveRecord, findOrder } from './store.js';
 import { ApiError, audit, cleanText, fail, findUserByMobile, newId, requireHotel, route } from './lib.js';
 import { cancelOrder, giveBillNumber, giveTokenNumber, moveOrder, moveStock, needShift, openShift, readItems, readPayments } from './orders.js';
-import { ratingsReport, salesReport } from './reports.js';
+import { ratingsReport, salesExport, salesReport } from './reports.js';
 import { balanceOf, checkTopup, decideTopup, sendToSource, standingOf, topupsOf, walletReport } from './wallet.js';
 import { validateUpi, validateUtr } from '../../shared/wallet.js';
 import { DONE_STATUSES, addDays, computeBill, istDate, round2 } from '../../shared/pricing.js';
@@ -124,6 +124,7 @@ hotel.post('/orders/:id/status', route(async (req, res) => {
 // ---------- sales ----------
 hotel.get('/report', route((req, res) => { const { from, to } = dateRange(req.query); res.json(salesReport(req.hotel.id, from, to)); }));
 
+hotel.get('/export', route((req, res) => { const { from, to } = dateRange(req.query); res.json(salesExport(req.hotel.id, from, to)); }));
 hotel.get('/ratings', route((req, res) => { const { from, to } = dateRange(req.query); res.json({ ...ratingsReport(req.hotel.id, from, to), overall: { rating: req.hotel.rating, count: req.hotel.ratingCount || 0 } }); }));
 
 // ---------- wallet ----------

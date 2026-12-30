@@ -154,8 +154,8 @@ function Customers(p) { return <People {...p} role="customer" title="Users" extr
 
 function AllSales({ call }) {
   const [range, setRange] = useState({ from: today(), to: today() }); const [hotelId, setHotelId] = useState('');
-  const hotels = useLoad(() => call('/hotels'), [call]); const report = useLoad(() => call(`/report?from=${range.from}&to=${range.to}&hotelId=${hotelId}`), [call, range, hotelId], 60000);
-  return <><header className="page-head"><h1>Sales</h1></header><div className="filters"><select aria-label="Hotel" value={hotelId} onChange={(e) => setHotelId(e.target.value)}><option value="">All hotels</option>{hotels.data?.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}</select><RangePicker range={range} onChange={setRange} /></div><Notice>{report.error}</Notice>{report.data && <SalesView r={report.data} name={hotels.data?.find((h) => h.id === hotelId)?.name || 'All hotels'} />}</>;
+  const hotels = useLoad(() => call('/hotels'), [call]); const report = useLoad(async () => ({ ...await call(`/report?from=${range.from}&to=${range.to}&hotelId=${hotelId}`), hotelId }), [call, range, hotelId], 60000);
+  return <><header className="page-head"><h1>Sales</h1></header><div className="filters"><select aria-label="Hotel" value={hotelId} onChange={(e) => setHotelId(e.target.value)}><option value="">All hotels</option>{hotels.data?.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}</select><RangePicker range={range} onChange={setRange} /></div><Notice>{report.error}</Notice>{report.data && <SalesView r={report.data} load={() => call(`/export?from=${range.from}&to=${range.to}&hotelId=${hotelId}`)} name={hotels.data?.find((h) => h.id === hotelId)?.name || 'All hotels'} loading={report.loading || Boolean(report.error) || Boolean(hotelId && !hotels.data) || report.data.hotelId !== hotelId || report.data.from !== range.from || report.data.to !== range.to} />}</>;
 }
 
 function Coupons({ call, toast }) {

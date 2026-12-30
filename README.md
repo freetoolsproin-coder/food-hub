@@ -48,6 +48,8 @@ Phones and tablets on the same Wi-Fi can open `http://<computer-ip>:5173`.
 ## Where the data is
 `server/data/db.json` (logins, menu, cash, coupons, wallet offers), `server/data/orders.jsonl` (bills, orders and ratings) and `server/data/ledger.jsonl` (every wallet credit and debit, top-up and online payment). A copy is made each day in `server/data/backups/` and kept for 14 days. Copy the `data` folder to a pen drive or cloud drive as well: the daily copies are on the same computer. Super admin > Activity > Download backup gives a readable copy without passwords.
 
+**Sales as CSV:** Hotel > Sales or Super admin > Sales, choose the dates, then *Download as CSV*: all bills, the items on each bill, or item totals. Up to one year at a time. Cancelled bills are included and marked *No* under *Counts as sale*.
+
 ## Before you put it on the internet
 - **Connect a database.** Files on Vercel disappear, so there the app refuses to save anything until a Postgres database is connected (see below).
 - **SMS check (OTP):** sign-up does not prove that the person owns the mobile number. This needs an SMS provider.

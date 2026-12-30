@@ -42,14 +42,14 @@ function AuthShell({ portal, brand, children }) {
 }
 const Back = ({ children, onClick }) => <button type="button" className="text back-link" onClick={onClick}><ArrowLeft size={17} /> {children}</button>;
 
-export default function LoginPage({ portal, brand, phone, start = 'login', onSignedIn, message }) {
+export default function LoginPage({ portal, brand, phone, start = 'login', onSignedIn, message, onBack }) {
   const [mode, setMode] = useState(start); // login, signup, forgot, reset
   const [who, setWho] = useState(''); // mobile number or email, carried from one page to the next
   const [note, setNote] = useState(message);
   const [options, setOptions] = useState(null);
   useEffect(() => { apiRequest('/options').then(setOptions).catch(() => {}); }, []);
   const show = (next, said = '') => { setMode(next); setNote(said); };
-  const shared = { portal, phone, who, setWho, show, onSignedIn, options };
+  const shared = { portal, phone, who, setWho, show, onSignedIn, options, onBack };
   const Page = { login: SignIn, signup: SignUp, forgot: Forgot, reset: Reset }[mode];
   return <AuthShell portal={portal} brand={brand}><div className="auth-step" key={mode}><Page {...shared} note={note} /></div></AuthShell>;
 }
@@ -63,13 +63,13 @@ const ask = async (path, { login, ...body }) => {
   try { return await apiRequest(path, { body: { ...body, mobile, email } }); } catch (e) { if (e.fields) e.fields = { ...e.fields, login: e.fields.mobile || e.fields.email || '' }; throw e; }
 };
 
-function SignIn({ portal, who, setWho, show, onSignedIn, note }) {
+function SignIn({ portal, who, setWho, show, onSignedIn, note, onBack }) {
   const f = useForm({ login: who, password: '' }, (v) => ({ ...nameError(v), ...(v.password ? {} : { password: 'Enter your password' }) }));
   const customer = portal === 'customer';
   const other = f.problem?.portal && portals[f.problem.portal];
   const leave = (next) => { setWho(f.v.login); show(next); };
   return <>
-    {customer && <Back onClick={() => go('')}>Menu</Back>}
+    {customer && <Back onClick={onBack || (() => go(''))}>{onBack ? 'Back to cart' : 'Menu'}</Back>}
     <h1>{portals[portal].title}</h1>
     <Notice kind="info">{note}</Notice>
     <form onSubmit={f.submit(async (v) => onSignedIn(await ask('/auth/login', { ...v, portal })))} noValidate>

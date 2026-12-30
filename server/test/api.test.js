@@ -139,9 +139,15 @@ test('GST with a GSTIN, exclusive and inclusive', async () => {
 const place = (body, token = t.customer) => api('POST', '/orders', token, { requestId: rid(), hotelId: 'mahalaxmi', type: 'Delivery', address: '12 Aghapura Road, Hyderabad', ...body });
 test('online order: coupon, requests, tracking, delivery, rating', async () => {
   const items = [{ id: 'full-meals', qty: 2 }];
+  assert.equal((await place({ items, expectedTotal: 285 }, null)).status, 401);
+  assert.equal((await api('POST', '/payments', null, { purpose: 'order', amount: 285, hotelId: 'mahalaxmi' })).status, 401);
+  assert.equal((await place({ items, type: 'Pickup', couponCode: 'FREEDEL', expectedTotal: 260 })).body.fields.coupon, 'FREEDEL is only for delivery orders');
   assert.equal((await place({ items, expectedTotal: 1 })).body.code, 'total-changed');
   assert.equal((await place({ items, couponCode: 'NOPE', expectedTotal: 285 })).status, 400);
-  const o = await place({ items, couponCode: 'welcome50', requests: ['Less salt', 'Extra dal'], note: 'Ring the bell', expectedTotal: 235 });
+  const customized = [{ ...items[0], qty: 1, note: 'No onion' }, { ...items[0], qty: 1 }];
+  const o = await place({ items: customized, couponCode: 'welcome50', requests: ['Less salt', 'Extra dal'], note: 'Ring the bell', expectedTotal: 235 });
+  assert.deepEqual(o.body.items.map((item) => item.note), ['No onion', undefined]);
+  assert.equal(o.body.note, 'Ring the bell');
   assert.equal(o.status, 201); assert.equal(o.body.discount, 50); assert.deepEqual(o.body.requests, ['Less salt', 'Extra dal']);
   assert.match((await place({ items, couponCode: 'WELCOME50', expectedTotal: 235 })).body.error, /already used/);
   assert.equal((await api('GET', `/orders/${o.body.id}`, t.other)).status, 404, 'other customers cannot see it');
@@ -172,6 +178,15 @@ test('sales by item and hour', async () => {
   const idly = body.items.find((i) => i.id === 'idly');
   assert.equal(idly.qty, 4); assert.equal(idly.hours.reduce((a, b) => a + b), 4);
   assert.equal(body.payments.reduce((s, p) => s + p.amount, 0), body.totals.sales);
+});
+
+test('the sales export lists every bill and adds up to the report', async () => {
+  const { body } = await api('GET', '/hotel/export', t.hotel); const report = (await api('GET', '/hotel/report', t.hotel)).body.totals;
+  const sales = body.filter((o) => o.sale);
+  assert.deepEqual([sales.length, sales.reduce((s, o) => s + o.total, 0), body.length - sales.length], [report.bills, report.sales, report.cancelled]);
+  for (const o of sales) assert.equal(Object.values(o.paid).reduce((s, n) => s + n, 0) + o.due, o.total);
+  assert.equal((await api('GET', '/hotel/export', t.customer)).status, 403);
+  assert.equal((await api('GET', '/admin/export', t.admin)).body.length, body.length);
 });
 
 test('a cash entry can be corrected while the drawer is open, and the old one is kept', async () => {

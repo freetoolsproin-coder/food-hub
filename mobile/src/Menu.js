@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Image, Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, View } from 'react-native';
+import { searchMenu } from '../shared/menu-search';
 import { NOTE_MAX, SPICE_LEVELS, hotelStatus, unitPrice } from '../shared/pricing';
 import { Btn, Card, Chip, Chips, Icon, Input, Notice, Row, Screen, Stars, Step, Txt, c, money, plural, s } from './ui';
 
@@ -15,17 +16,19 @@ export default function Menu({ app }) {
   const { hotel, foods, lines, change, open, favourite, user, options, loading, problem, reload, go } = app;
   const [q, setQ] = useState(''); const [cat, setCat] = useState('');
   const favs = user?.favourites || [];
-  const word = q.trim().toLowerCase();
+  const word = q.trim();
+  const matches = useMemo(() => searchMenu(foods, q), [foods, q]);
   const sections = useMemo(() => {
     const m = new Map();
-    for (const f of foods) if (`${f.name} ${f.category} ${(f.ingredients || []).join(' ')}`.toLowerCase().includes(word) && (!cat || (cat === '♥' ? favs.includes(f.id) : f.category === cat))) m.set(f.category, [...(m.get(f.category) || []), f]);
+    for (const f of matches) if (!cat || (cat === '♥' ? favs.includes(f.id) : f.category === cat)) m.set(f.category, [...(m.get(f.category) || []), f]);
     return [...m].map(([title, data]) => ({ title, data }));
-  }, [foods, word, cat, favs]);
+  }, [matches, cat, favs]);
   const count = (id) => lines.filter((l) => l.food.id === id).reduce((n, l) => n + l.qty, 0);
   const status = hotelStatus(hotel); const w = options?.wallet;
   const best = hotel?.acceptsWallet && w?.enabled && (w.firstBonus ? [w.firstAmount, w.firstBonus, 'on your first top-up'] : w.tiers[0] && [w.tiers[0].amount, w.tiers[0].bonus, 'in your wallet']);
   const head = <View style={{ paddingBottom: 6 }}>
-    <Input placeholder="Search dosa, idly, meals…" value={q} onChangeText={setQ} returnKeyType="search" accessibilityLabel="Search the menu" />
+    <Input placeholder="Search dishes in this restaurant" value={q} onChangeText={(value) => { setQ(value); setCat(''); }} returnKeyType="search" accessibilityLabel={`Search the menu at ${hotel?.name || 'this restaurant'}`} />
+    {!!word && <Txt small accessibilityLiveRegion="polite">{matches.length} matching {matches.length === 1 ? 'dish' : 'dishes'}</Txt>}
     <Notice>{problem}</Notice>{problem ? <Btn kind="ghost" title="Try again" onPress={reload} /> : null}
     {hotel && <Row style={{ flexWrap: 'wrap', marginTop: 12, gap: 16 }}><Txt small>{hotel.prepMinutes} to {hotel.prepMinutes + 10} min</Txt><Txt small>{hotel.fee ? `${money(hotel.fee)} delivery` : 'Free delivery'}</Txt>{hotel.rating ? <Row style={{ gap: 5 }}><Stars value={hotel.rating} size={14} /><Txt small>{hotel.rating} ({hotel.ratingCount})</Txt></Row> : null}</Row>}
     {hotel && !status.open && <Notice info>{`${status.reason}.${status.paused ? '' : ' You can still order for later.'}`}</Notice>}

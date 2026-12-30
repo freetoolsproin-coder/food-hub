@@ -1,11 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Minus, Plus, TicketPercent } from 'lucide-react';
 import { requestId } from '../auth.js';
 import { payOnline } from '../pay.js';
 import { cashbackFor } from '../../../shared/wallet.js';
 import { getCurrentLocation } from '../location.js';
-import { Empty, Field, Notice, go, lineDetail, money, plural, useLoad } from '../ui.jsx';
-import { SPECIAL_REQUESTS, addDays, checkCoupon, clock12, computeBill, fromIst, hotelStatus, istClock, istDate } from '../../../shared/pricing.js';
+import { Dialog, Empty, Field, Notice, go, lineDetail, money, plural, useLoad } from '../ui.jsx';
+import { NOTE_MAX, SPECIAL_REQUESTS, addDays, checkCoupon, clock12, computeBill, fromIst, hotelStatus, istDate, withCartLineNote } from '../../../shared/pricing.js';
 
 // Half-hour slots from (now + preparation time) until closing, today and tomorrow.
 function slots(hotel) {
@@ -17,19 +17,23 @@ function slots(hotel) {
   return list;
 }
 
-export default function CartPage({ session, cart, setCart, lines, subtotal, change, hotel, toast, options, onPlaced, onMenuChanged }) {
+export default function CartPage({ session, cart, setCart, lines, subtotal, change, hotel, toast, options, checkoutDraft, setCheckoutDraft, onPlaced, onMenuChanged }) {
   const { user, call } = session;
-  const coupons = useLoad(() => (user ? call('/coupons') : Promise.resolve([])), [user?.id]);
+  const coupons = useLoad(async () => user ? { userId: user.id, offers: await call('/coupons') } : null, [user?.id]);
   const wallet = useLoad(() => (user ? call('/wallet') : Promise.resolve(null)), [user?.id]);
-  const [useWallet, setUseWallet] = useState(true);
-  const [type, setType] = useState('Delivery'); const [address, setAddress] = useState(user?.addresses?.[0]?.text || ''); const [keep, setKeep] = useState(true);
-  const [when, setWhen] = useState(''); const [payBy, setPayBy] = useState('Cash'); const [code, setCode] = useState('');
+  const { type = 'Delivery', address = user?.addresses?.[0]?.text || '', keep = true, when = '', payBy = 'Cash', useWallet = true } = checkoutDraft;
+  const updateDraft = (values) => setCheckoutDraft((draft) => ({ ...draft, ...values }));
+  const [code, setCode] = useState('');
+  const [itemNote, setItemNote] = useState(null);
   const [couponError, setCouponError] = useState(''); const [errors, setErrors] = useState({}); const [problem, setProblem] = useState(''); const [busy, setBusy] = useState(false);
   const [locating, setLocating] = useState(false);
   const id = useRef(requestId());
-  useEffect(() => { if (!address && user?.addresses?.[0]) setAddress(user.addresses[0].text); }, [user?.id]); // eslint-disable-line
   const patch = (x) => setCart((c) => ({ ...c, ...x }));
-  const coupon = (coupons.data || []).find((c) => c.code === cart.coupon) || null;
+  const offers = coupons.data?.userId === user?.id ? coupons.data?.offers : null;
+  const coupon = offers?.find((c) => c.code === cart.coupon) || null;
+  const isDelivery = type === 'Delivery';
+  const couponMessage = !user ? 'Saved. We’ll check this code after you sign in.'
+    : coupons.error || (offers ? checkCoupon(coupon, subtotal, isDelivery).error : 'Checking coupon…');
   const bill = computeBill({ subtotal, hotel, coupon, isDelivery: type === 'Delivery' });
   const has = hotel.acceptsWallet ? wallet.data?.total || 0 : 0;
   const fromWallet = useWallet ? Math.min(has, bill.total) : 0; const rest = Math.round((bill.total - fromWallet) * 100) / 100;
@@ -42,17 +46,25 @@ export default function CartPage({ session, cart, setCart, lines, subtotal, chan
 
   function apply(value) {
     const wanted = value.trim().toUpperCase();
-    const found = (coupons.data || []).find((c) => c.code === wanted) || null;
-    const { error } = checkCoupon(found, subtotal);
-    setCouponError(error); if (!error) { patch({ coupon: wanted }); setCode(''); }
+    if (!wanted || (user && !offers)) return;
+    const error = user ? checkCoupon(offers.find((c) => c.code === wanted), subtotal, isDelivery).error : '';
+    setCouponError(error);
+    if (!error) { patch({ coupon: wanted }); setCode(''); }
+  }
+  function saveItemNote() {
+    const next = withCartLineNote(cart.lines, itemNote.key, itemNote.note);
+    if (!next) { setItemNote({ ...itemNote, error: 'A cart line can have up to 99 of the same item.' }); return; }
+    patch({ lines: next });
+    setItemNote(null);
   }
   async function locate() {
     setLocating(true);
-    try { setAddress((await getCurrentLocation()).displayName.slice(0, 300)); setErrors({}); toast.show('Address filled in. Add your house number.'); } catch (error) { toast.fail(error); } finally { setLocating(false); }
+    try { updateDraft({ address: (await getCurrentLocation()).displayName.slice(0, 300) }); setErrors({}); toast.show('Address filled in. Add your house number.'); } catch (error) { toast.fail(error); } finally { setLocating(false); }
   }
   async function place(e) {
     e.preventDefault();
     if (!user) { go('checkout'); return; }
+    if (cart.coupon && couponMessage) return;
     setProblem(''); setErrors({});
     if (type === 'Delivery' && address.trim().length < 10) { setErrors({ address: 'Enter the full address: house, street and area' }); return; }
     setBusy(true);
@@ -66,32 +78,40 @@ export default function CartPage({ session, cart, setCart, lines, subtotal, chan
       onPlaced(order);
     } catch (error) {
       // The money was taken but the order was not: it is kept in the wallet, never lost.
-      if (paid) { const kept = await call(`/payments/${paid.id}/keep`, { body: {} }).catch(() => null); setPayBy('Cash'); error.message = `${error.message} ${kept ? `Your ${money(paid.amount)} is safe in your wallet.` : `Your ${money(paid.amount)} will show in your wallet within 15 minutes.`}`; }
+      if (paid) { const kept = await call(`/payments/${paid.id}/keep`, { body: {} }).catch(() => null); updateDraft({ payBy: 'Cash' }); error.message = `${error.message} ${kept ? `Your ${money(paid.amount)} is safe in your wallet.` : `Your ${money(paid.amount)} will show in your wallet within 15 minutes.`}`; }
       if (error.fields) { setErrors(error.fields); if (error.fields.coupon) setCouponError(error.fields.coupon); } setProblem(error.message); onMenuChanged(); coupons.reload(); wallet.reload(); id.current = paid ? requestId() : id.current; setBusy(false); }
   }
 
   if (!lines.length) return <div className="cust-page"><h1>Your cart</h1><Empty title="Your cart is empty">Add something from the menu.<br /><button className="btn" onClick={() => go('')}>See the menu</button></Empty></div>;
   return (
+    <>
     <form className="cust-page cart" onSubmit={place} noValidate>
       <div>
         <h1>Your cart</h1>
-        <section className="panel2"><ul className="lines">{lines.map((l) => <li key={l.key}><button type="button" className="line-name" onClick={() => go(`dish/${l.food.id}`)}><b>{l.food.name}</b><small>{lineDetail({ addons: l.addonList, spice: l.spice, note: l.note }) || money(l.unit)}</small>{l.food.soldOut && <small className="short">Sold out. Remove it to continue.</small>}</button><div className="step"><button type="button" aria-label={`One less ${l.food.name}`} onClick={() => change(l.key, -1)}><Minus size={16} /></button><b>{l.qty}</b><button type="button" aria-label={`One more ${l.food.name}`} onClick={() => change(l.key, 1)}><Plus size={16} /></button></div><b className="amt">{money(l.unit * l.qty)}</b></li>)}</ul><button type="button" className="text" onClick={() => go('')}>Add more items</button></section>
+        <section className="panel2"><ul className="lines">{lines.map((l) => <li key={l.key}><button type="button" className="line-name" onClick={() => go(`dish/${l.food.id}`)}><b>{l.food.name}</b><small>{lineDetail({ addons: l.addonList, spice: l.spice, note: l.note }) || money(l.unit)}</small>{l.food.soldOut && <small className="short">Sold out. Remove it to continue.</small>}</button><div className="step"><button type="button" aria-label={`One less ${l.food.name}`} onClick={() => change(l.key, -1)}><Minus size={16} /></button><b>{l.qty}</b><button type="button" aria-label={`One more ${l.food.name}`} onClick={() => change(l.key, 1)}><Plus size={16} /></button></div><b className="amt">{money(l.unit * l.qty)}</b><button type="button" className="text cart-item-note" aria-label={`${l.note ? 'Edit' : 'Add'} kitchen note for ${l.food.name}`} onClick={() => setItemNote({ key: l.key, note: l.note, name: l.food.name })}>{l.note ? 'Edit note' : 'Add note'}</button></li>)}</ul><button type="button" className="text" onClick={() => go('')}>Add more items</button></section>
         <section className="panel2"><h2>Any special request?</h2><div className="chips" role="group" aria-label="Special requests">{SPECIAL_REQUESTS.map((r) => <button type="button" key={r} aria-pressed={cart.requests.includes(r)} onClick={() => patch({ requests: cart.requests.includes(r) ? cart.requests.filter((x) => x !== r) : [...cart.requests, r] })}>{r}</button>)}</div><Field label="Anything else for the kitchen"><textarea rows={2} maxLength={300} value={cart.note} onChange={(e) => patch({ note: e.target.value })} placeholder="For example: pack chutney separately" /></Field><p className="tip">Extra dal, sambar and similar are given free if the hotel can. For a paid extra, add it from the menu.</p></section>
         <section className="panel2"><h2><TicketPercent size={19} /> Coupon</h2>
-          {!user ? <p>Sign in to see and use coupons. <button type="button" className="text" onClick={() => go('checkout')}>Sign in</button></p> : cart.coupon ? <div className={`applied${bill.coupon ? '' : ' bad'}`}><div><b>{cart.coupon}</b><span>{bill.coupon ? `You save ${money(bill.savings)}` : bill.couponError || (coupons.loading ? 'Checking…' : 'This coupon code is not valid')}</span></div><button type="button" className="text" onClick={() => patch({ coupon: '' })}>Remove</button></div> : <>
-            <div className="code"><input aria-label="Coupon code" value={code} maxLength={20} placeholder="Coupon code" onChange={(e) => { setCode(e.target.value); setCouponError(''); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); apply(code); } }} /><button type="button" className="btn ghost" disabled={!code.trim()} onClick={() => apply(code)}>Apply</button></div><Notice>{couponError}</Notice>
-            <ul className="offers">{coupons.data?.map((c) => { const { error } = checkCoupon(c, subtotal); return <li key={c.code}><div><b>{c.code}</b><span>{c.description}</span>{error && <small>{error}</small>}</div><button type="button" className="text" disabled={Boolean(error)} onClick={() => apply(c.code)}>Use</button></li>; })}</ul></>}</section>
+          {cart.coupon ? <div className={`applied${user && offers && couponMessage ? ' bad' : ''}`}><div><b>{cart.coupon}</b><span>{couponMessage || `You save ${money(bill.savings)}`}</span></div><button type="button" className="text" onClick={() => { patch({ coupon: '' }); setCouponError(''); }}>Remove</button></div> : <>
+            <div className="code"><input aria-label="Coupon code" value={code} maxLength={20} placeholder="Coupon code" onChange={(e) => { setCode(e.target.value); setCouponError(''); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); apply(code); } }} /><button type="button" className="btn ghost" disabled={!code.trim() || (Boolean(user) && !offers)} onClick={() => apply(code)}>Apply</button></div><ul className="offers">{offers?.map((c) => { const { error } = checkCoupon(c, subtotal, isDelivery); return <li key={c.code}><div><b>{c.code}</b><span>{c.description}</span>{error && <small>{error}</small>}</div><button type="button" className="text" disabled={Boolean(error)} onClick={() => apply(c.code)}>Use</button></li>; })}</ul>{!user && <p className="tip">Coupon eligibility is checked when you sign in.</p>}</>}
+          <Notice>{couponError || coupons.error}</Notice>{coupons.error && <button type="button" className="text" onClick={coupons.reload}>Retry coupons</button>}</section>
       </div>
       <aside>
-        <section className="panel2"><h2>How do you want it?</h2><div className="seg" role="group" aria-label="Delivery or pickup">{['Delivery', 'Pickup'].map((t) => <button type="button" key={t} aria-pressed={type === t} onClick={() => setType(t)}>{t}</button>)}</div>
-          {type === 'Delivery' ? <>{user?.addresses?.length > 0 && <div className="chips" role="group" aria-label="Saved addresses">{user.addresses.map((a, i) => <button type="button" key={i} aria-pressed={address === a.text} onClick={() => setAddress(a.text)}>{a.label}: {a.text.slice(0, 24)}{a.text.length > 24 ? '…' : ''}</button>)}</div>}<Field label="Delivery address" error={errors.address}><textarea rows={3} maxLength={300} autoComplete="street-address" value={address} onChange={(e) => { setAddress(e.target.value); setErrors({}); }} placeholder="House, street, area, landmark" /></Field><button type="button" className="text" disabled={locating} onClick={locate}>{locating ? 'Finding your location…' : 'Use my location'}</button><label className="tick"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> Save this address</label></> : <p>Collect from {hotel.name}{hotel.address ? `, ${hotel.address}` : ''}.</p>}
-          <Field label="When"><select value={slot} onChange={(e) => setWhen(e.target.value)}>{!later && <option value="">As soon as possible ({hotel.prepMinutes} to {hotel.prepMinutes + 10} min)</option>}{times.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></Field>
-          {has > 0 && <label className="use-wallet"><input type="checkbox" checked={useWallet} onChange={(e) => setUseWallet(e.target.checked)} /><span><b>Use wallet money</b><small>You have {money(has)}{back > 0 && `. You get ${money(back)} cashback on this order`}</small></span></label>}
-          {rest > 0 ? <><p className="label">Pay {fromWallet > 0 ? `the other ${money(rest)}` : ''} by</p><div className="chips" role="group" aria-label="Pay by">{[...(options?.onlinePayment ? [['Online', 'Card or UPI now']] : []), ['Cash', `Cash ${type === 'Delivery' ? 'on delivery' : 'at the counter'}`], ['UPI', `UPI ${type === 'Delivery' ? 'on delivery' : 'at the counter'}`]].map(([m, l]) => <button type="button" key={m} aria-pressed={payBy === m} onClick={() => setPayBy(m)}>{l}</button>)}</div></> : <p className="tip">Paid in full from your wallet.</p>}</section>
+        <section className="panel2"><h2>How do you want it?</h2><div className="seg" role="group" aria-label="Delivery or pickup">{['Delivery', 'Pickup'].map((t) => <button type="button" key={t} aria-pressed={type === t} onClick={() => updateDraft({ type: t })}>{t}</button>)}</div>
+          {type === 'Delivery' ? <>{user?.addresses?.length > 0 && <div className="chips" role="group" aria-label="Saved addresses">{user.addresses.map((a, i) => <button type="button" key={i} aria-pressed={address === a.text} onClick={() => updateDraft({ address: a.text })}>{a.label}: {a.text.slice(0, 24)}{a.text.length > 24 ? '…' : ''}</button>)}</div>}<Field label="Delivery address" error={errors.address}><textarea rows={3} maxLength={300} autoComplete="street-address" value={address} onChange={(e) => { updateDraft({ address: e.target.value }); setErrors({}); }} placeholder="House, street, area, landmark" /></Field><button type="button" className="text" disabled={locating} onClick={locate}>{locating ? 'Finding your location…' : 'Use my location'}</button><label className="tick"><input type="checkbox" checked={keep} onChange={(e) => updateDraft({ keep: e.target.checked })} /> Save this address</label></> : <p>Collect from {hotel.name}{hotel.address ? `, ${hotel.address}` : ''}.</p>}
+          <Field label="When"><select value={slot} onChange={(e) => updateDraft({ when: e.target.value })}>{!later && <option value="">As soon as possible ({hotel.prepMinutes} to {hotel.prepMinutes + 10} min)</option>}{times.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></Field>
+          {has > 0 && <label className="use-wallet"><input type="checkbox" checked={useWallet} onChange={(e) => updateDraft({ useWallet: e.target.checked })} /><span><b>Use wallet money</b><small>You have {money(has)}{back > 0 && `. You get ${money(back)} cashback on this order`}</small></span></label>}
+          {rest > 0 ? <><p className="label">Pay {fromWallet > 0 ? `the other ${money(rest)}` : ''} by</p><div className="chips" role="group" aria-label="Pay by">{[...(options?.onlinePayment ? [['Online', 'Card or UPI now']] : []), ['Cash', `Cash ${type === 'Delivery' ? 'on delivery' : 'at the counter'}`], ['UPI', `UPI ${type === 'Delivery' ? 'on delivery' : 'at the counter'}`]].map(([m, l]) => <button type="button" key={m} aria-pressed={payBy === m} onClick={() => updateDraft({ payBy: m })}>{l}</button>)}</div></> : <p className="tip">Paid in full from your wallet.</p>}</section>
         <section className="panel2"><div className="sum"><p><span>{plural(lines.reduce((n, l) => n + l.qty, 0), 'item')}</span><b>{money(bill.subtotal)}</b></p>{bill.discount > 0 && <p className="good"><span>Coupon {bill.coupon}</span><b>−{money(bill.discount)}</b></p>}{type === 'Delivery' && <p><span>Delivery</span><b>{bill.delivery ? money(bill.delivery) : 'Free'}</b></p>}{bill.gstRate > 0 && <p><span>GST {bill.gstRate}%{hotel.pricesIncludeGst ? ' (in price)' : ''}</span><b>{money(bill.tax)}</b></p>}{bill.roundOff !== 0 && <p><span>Round off</span><b>{money(bill.roundOff)}</b></p>}<p className="grand"><span>Total</span><b>{money(bill.total)}</b></p>{fromWallet > 0 && <><p className="good"><span>From wallet</span><b>−{money(fromWallet)}</b></p><p><span>To pay</span><b>{money(rest)}</b></p></>}</div>
-          {status.paused && <Notice>{hotel.name} has paused online orders. Try again later.</Notice>}{later && <Notice kind="info">{status.reason}. Your order is for {times.find((t) => t.value === slot)?.label.toLowerCase()}.</Notice>}{short > 0 && <Notice>Add items worth {money(short)} more. The minimum order is {money(hotel.minOrder)}.</Notice>}<Notice>{problem}</Notice>
-          <button className="btn pay full" disabled={busy || status.paused || short > 0 || lines.some((l) => l.food.soldOut)}>{!user ? 'Sign in to order' : busy ? 'Placing order…' : online ? `Pay ${money(rest)} and order` : `Place order, ${money(bill.total)}`}</button><p className="tip">You can cancel until the hotel accepts the order.</p></section>
+          {status.paused && <Notice>{hotel.name} has paused online orders. Try again later.</Notice>}{later && <Notice kind="info">{status.reason}. {slot ? `Your order is for ${times.find((t) => t.value === slot)?.label.toLowerCase()}.` : 'No pickup or delivery times are available.'}</Notice>}{short > 0 && <Notice>Add items worth {money(short)} more. The minimum order is {money(hotel.minOrder)}.</Notice>}<Notice>{problem}</Notice>
+          <button className="btn pay full" disabled={busy || status.paused || short > 0 || (later && !slot) || lines.some((l) => l.food.soldOut) || Boolean(user && cart.coupon && couponMessage)}>{!user ? 'Sign in to continue' : busy ? 'Placing order…' : online ? `Pay ${money(rest)} and order` : `Place order, ${money(bill.total)}`}</button><p className="tip">You can cancel until the hotel accepts the order.</p></section>
       </aside>
     </form>
+    {itemNote && <Dialog title={`Kitchen note for ${itemNote.name}`} onClose={() => setItemNote(null)}>
+      <form onSubmit={(e) => { e.preventDefault(); saveItemNote(); }}>
+        <Field label="Cooking instructions" error={itemNote.error}><textarea rows={3} maxLength={NOTE_MAX} value={itemNote.note} onChange={(e) => setItemNote({ ...itemNote, note: e.target.value, error: '' })} placeholder="For example, no onion" /></Field>
+        <button className="btn full">Save note</button>
+      </form>
+    </Dialog>}
+    </>
   );
 }

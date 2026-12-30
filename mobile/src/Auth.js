@@ -9,10 +9,10 @@ const clean = (e) => Object.fromEntries(Object.entries(e).filter(([, m]) => m));
 const title = { login: 'Sign in', signup: 'Create your account', forgot: 'Forgot password?', reset: 'Set a new password', change: 'Set your own password' };
 const action = { login: 'Sign in', signup: 'Create account', forgot: 'Get a reset code', reset: 'Change password', change: 'Save new password' };
 
-export default function Auth({ hotel, options, onSignedIn }) {
+export default function Auth({ hotel, options, onSignedIn, message = '' }) {
   const [mode, setMode] = useState('login');
   const [v, setV] = useState({ login: '', name: '', mobile: '', email: '', code: '', password: '', repeat: '', old: '' });
-  const [errors, setErrors] = useState({}); const [note, setNote] = useState(''); const [bad, setBad] = useState(''); const [busy, setBusy] = useState(false); const [token, setToken] = useState(''); const [left, setLeft] = useState(0);
+  const [errors, setErrors] = useState({}); const [note, setNote] = useState(message); const [bad, setBad] = useState(''); const [busy, setBusy] = useState(false); const [token, setToken] = useState(''); const [left, setLeft] = useState(0);
   useEffect(() => { if (!left) return undefined; const t = setTimeout(() => setLeft(left - 1), 1000); return () => clearTimeout(t); }, [left]);
   const set = (key) => (text) => { setV((x) => ({ ...x, [key]: text })); setErrors((x) => ({ ...x, [key]: '' })); setBad(''); };
   const show = (next, said = '') => { setMode(next); setNote(said); setErrors({}); setBad(''); setV((x) => ({ ...x, code: '', password: '', repeat: '' })); };

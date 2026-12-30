@@ -4,7 +4,7 @@ import { db, ledger, orders, prepareFoods, hotelDefaults, save } from './store.j
 import { ApiError, audit, cleanText, endSessionsFor, fail, findHotel, findUserByEmail, findUserByMobile, hashPassword, newId, randomCode, randomPassword, requireAuth, route } from './lib.js';
 import { isSale, openShift } from './orders.js';
 import { dateRange, readHotel, shiftView } from './hotel.js';
-import { ratingsReport, salesReport } from './reports.js';
+import { ratingsReport, salesExport, salesReport } from './reports.js';
 import { balanceOf, credit, expireOld, rules, spend, topupsOf, walletReport, walletView } from './wallet.js';
 import { sendWhatsappCode, whatsappReady } from './whatsapp.js';
 import { addDays, istDate, round2 } from '../../shared/pricing.js';
@@ -198,6 +198,7 @@ admin.get('/users/:id/orders', route((req, res) => res.json(orders.filter((o) =>
 
 // ---------- ratings and wallet ----------
 const hotelOf = (req) => { const id = req.query.hotelId || null; if (id && !findHotel(id)) fail(404, 'Hotel not found'); return id; };
+admin.get('/export', route((req, res) => { const { from, to } = dateRange(req.query); res.json(salesExport(hotelOf(req), from, to)); }));
 admin.get('/ratings', route((req, res) => { const { from, to } = dateRange(req.query); res.json(ratingsReport(hotelOf(req), from, to)); }));
 admin.get('/wallet', route((req, res) => { const { from, to } = dateRange(req.query); res.json(walletReport(hotelOf(req), from, to, cleanText(req.query.q, 40))); }));
 admin.get('/users/:id/wallet', route((req, res) => { const user = target(req); if (user.role !== 'customer') fail(400, 'Only customers have a wallet'); res.json(walletView(user.id)); }));

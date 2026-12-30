@@ -151,9 +151,9 @@ export function findCouponFor(code, userId) {
   const coupon = wanted && db.coupons.find((c) => c.code === wanted);
   return coupon ? { ...coupon, usedByMe: orders.filter((o) => o.userId === userId && o.coupon === coupon.code && !isVoid(o)).length } : null;
 }
-export function requireCoupon(code, userId, subtotal) {
+export function requireCoupon(code, userId, subtotal, isDelivery) {
   const coupon = findCouponFor(code, userId);
-  const { error } = checkCoupon(coupon, subtotal);
+  const { error } = checkCoupon(coupon, subtotal, isDelivery);
   if (error) fail(400, error, { fields: { coupon: error } });
   return coupon;
 }

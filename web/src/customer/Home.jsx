@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Clock, Heart, Minus, Plus, Search, Star, Truck, X } from 'lucide-react';
 import SafeImage from '../SafeImage.jsx';
 import { Empty, VegMark, go, greeting, link, money, plural } from '../ui.jsx';
+import { searchMenu } from '../../../shared/menu-search.js';
 import { hotelStatus } from '../../../shared/pricing.js';
 
 const small = (url, w) => (url || '').replace('w=800', `w=${w}`);
@@ -22,7 +23,7 @@ export function AddButton({ food, n, change, lines }) {
   return <div className="step filled"><button aria-label={`One less ${food.name}`} onClick={less}><Minus size={16} /></button><b key={n}>{n}</b><button aria-label={`One more ${food.name}`} onClick={() => change(food.id, 1)}><Plus size={16} /></button></div>;
 }
 
-function Hero({ hotel, hotels, foods, user, q, setQ, qty, change, lines, onHotel, status }) {
+function Hero({ hotel, hotels, foods, user, q, setQ, matches, qty, change, lines, onHotel, status }) {
   const dishes = useMemo(() => heroDishes(foods), [foods]);
   const [at, setAt] = useState(0);
   const [held, setHeld] = useState(false);
@@ -35,7 +36,7 @@ function Hero({ hotel, hotels, foods, user, q, setQ, qty, change, lines, onHotel
     return () => clearInterval(t);
   }, [held, dishes.length]);
   const word = q.trim().toLowerCase();
-  const hits = word ? foods.filter((f) => `${f.name} ${f.category}`.toLowerCase().includes(word)).slice(0, 5) : [];
+  const hits = word ? matches.slice(0, 5) : [];
   const toMenu = () => { setOpen(false); document.getElementById('menu')?.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth' }); };
   return (
     <section className="hero">
@@ -43,7 +44,7 @@ function Hero({ hotel, hotels, foods, user, q, setQ, qty, change, lines, onHotel
         <p className="hello">{greeting()}{user ? `, ${user.name.split(' ')[0]}` : ''}</p>
         <h1>What will you eat today?</h1>
         <div className="search" onFocus={() => setOpen(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
-          <form role="search" onSubmit={(e) => { e.preventDefault(); toMenu(); box.current.blur(); }}><Search size={22} /><input ref={box} type="search" value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }} placeholder="Search dosa, idly, meals…" aria-label="Search the menu" />{q && <button type="button" className="icon" aria-label="Clear search" onClick={() => { setQ(''); box.current.focus(); }}><X size={19} /></button>}<button className="btn">Search</button></form>
+          <form role="search" onSubmit={(e) => { e.preventDefault(); toMenu(); box.current.blur(); }}><Search size={22} /><input ref={box} type="search" value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }} placeholder="Search dishes in this restaurant" aria-label={`Search the menu at ${hotel.name}`} />{q && <button type="button" className="icon" aria-label="Clear search" onClick={() => { setQ(''); box.current.focus(); }}><X size={19} /></button>}<button className="btn">Search</button></form>
           {open && word && <ul className="hits">{hits.map((f) => <li key={f.id}><button className="hit" onClick={() => go(`dish/${f.id}`)}><SafeImage src={small(f.image, 120)} name={f.name} /><span><b>{f.name}</b><small>{f.category}, {money(f.price)}</small></span></button><AddButton food={f} n={qty(f.id)} change={change} lines={lines} /></li>)}{!hits.length && <li className="none">Nothing matches “{q.trim()}”. Try dosa, idly or rice.</li>}</ul>}
         </div>
         <ul className="facts"><li><Clock size={18} /> {hotel.prepMinutes} to {hotel.prepMinutes + 10} min</li><li><Truck size={18} /> {hotel.fee ? `${money(hotel.fee)} delivery` : 'Free delivery'}</li>{foods.length > 0 && foods.every((f) => f.veg) && <li><VegMark /> Pure veg</li>}{hotel.rating && <li><Star size={18} fill="currentColor" /> {hotel.rating} of 5{hotel.ratingCount > 0 && ` (${plural(hotel.ratingCount, 'rating')})`}</li>}</ul>
@@ -66,12 +67,13 @@ export default function Home({ hotel, hotels, foods, lines, change, favourite, f
   const [onlyFav, setOnlyFav] = useState(false);
   const [here, setHere] = useState('');
   const chips = useRef(null);
-  const word = q.trim().toLowerCase();
+  const word = q.trim();
+  const matches = useMemo(() => searchMenu(foods, q), [foods, q]);
   const sections = useMemo(() => {
     const m = new Map();
-    for (const f of foods) if (`${f.name} ${f.category} ${(f.ingredients || []).join(' ')}`.toLowerCase().includes(word) && (!onlyFav || favourites.includes(f.id))) m.set(f.category, [...(m.get(f.category) || []), f]);
+    for (const f of matches) if (!onlyFav || favourites.includes(f.id)) m.set(f.category, [...(m.get(f.category) || []), f]);
     return [...m];
-  }, [foods, word, onlyFav, favourites]);
+  }, [matches, onlyFav, favourites]);
   // Many dishes share one stock photo, so each section shows its photo once. A dish gets its own
   // picture in the list only when no other dish uses the same one.
   const uses = useMemo(() => foods.reduce((m, f) => m.set(f.image, (m.get(f.image) || 0) + 1), new Map()), [foods]);
@@ -86,10 +88,10 @@ export default function Home({ hotel, hotels, foods, lines, change, favourite, f
   useEffect(() => { const el = chips.current?.querySelector('[aria-current=true]'); if (el) chips.current.scrollTo({ left: el.offsetLeft - 60, behavior: calm() ? 'auto' : 'smooth' }); }, [here]);
   return (
     <main className="home">
-      <Hero {...{ hotel, hotels, foods, user, q, setQ, qty, change, lines, onHotel }} status={hotelStatus(hotel)} />
+      <Hero {...{ hotel, hotels, foods, user, q, matches, qty, change, lines }} setQ={(value) => { setQ(value); setOnlyFav(false); }} onHotel={(id) => { setOnlyFav(false); onHotel(id); }} status={hotelStatus(hotel)} />
       {best && <a className="offer-strip" href={link('wallet')}><span><b>Pay {money(best[0])}, get {money(best[0] + best[1])} {best[2]}</b>{w.cashbackPercent > 0 && `Plus ${w.cashbackPercent}% cashback when you pay from the wallet`}</span><span>Open wallet</span></a>}
       <div className="cats" id="menu"><nav ref={chips} aria-label="Menu sections">{favourites.length > 0 && <button className="cat fav-cat" aria-pressed={onlyFav} onClick={() => setOnlyFav(!onlyFav)}><i><Heart size={22} fill={onlyFav ? 'currentColor' : 'none'} /></i>Favourites</button>}{sections.map(([c]) => <button className="cat" key={c} aria-current={here === c} onClick={() => document.getElementById(`s-${c}`)?.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth' })}><i><SafeImage src={small(cover(c), 160)} name={c} /></i>{c}</button>)}</nav></div>
-      <div className="menu">{sections.map(([c, items]) => (
+      <div className="menu">{word && <p role="status">{matches.length} matching {matches.length === 1 ? 'dish' : 'dishes'} at {hotel.name}</p>}{sections.map(([c, items]) => (
         <section key={c} id={`s-${c}`} className="menu-section" data-category={c}>
           <div className={`cover${cover(c) ? '' : ' plain'}`}>{cover(c) && <SafeImage src={cover(c)} name={c} loading="lazy" />}<h2>{c}<small>{items.length} {items.length === 1 ? 'item' : 'items'}</small></h2></div>
           <ul>{items.map((f) => { const n = qty(f.id); const fav = favourites.includes(f.id); return (
@@ -100,7 +102,7 @@ export default function Home({ hotel, hotels, foods, lines, change, favourite, f
               <div className="dish-buy2"><b>{money(f.price)}</b><AddButton food={f} n={n} change={change} lines={lines} /></div>
             </li>); })}</ul>
         </section>))}
-        {!sections.length && <Empty title={onlyFav && !word ? 'No favourites here yet' : `Nothing matches “${q.trim()}”`}>Try another word.<br /><button className="btn ghost" onClick={() => { setQ(''); setOnlyFav(false); }}>Show the full menu</button></Empty>}
+        {!sections.length && <Empty title={word ? `Nothing matches “${word}”` : onlyFav ? 'No favourites here yet' : 'No dishes on the menu yet'}>Try another word.<br /><button className="btn ghost" onClick={() => { setQ(''); setOnlyFav(false); }}>Show the full menu</button></Empty>}
       </div>
     </main>
   );

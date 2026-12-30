@@ -56,6 +56,19 @@ export function salesReport(hotelId, from, to) {
   };
 }
 
+// Every bill between two dates for a spreadsheet, oldest first. Cancelled bills and orders not yet
+// accepted are listed too, marked sale: false, so the numbers can be checked against the Sales page.
+export function salesExport(hotelId, from, to) {
+  const names = new Map(db.restaurants.map((h) => [h.id, h.name]));
+  return orders.filter((o) => inRange(o, hotelId, from, to)).map((o) => ({
+    at: o.createdAt, billNo: o.billNo || '', token: o.token, hotel: names.get(o.hotelId) || '', channel: o.channel, type: o.type, table: o.table || '', customer: o.customer || '', mobile: o.mobile || '',
+    items: o.items.map((i) => ({ code: i.code, name: i.name, category: i.category, qty: i.qty, price: i.price, amount: round2(i.price * i.qty) })),
+    subtotal: o.subtotal, discount: o.discount || 0, coupon: o.coupon || '', gstRate: o.gstRate || 0, taxable: o.taxable || 0, cgst: o.cgst || 0, sgst: o.sgst || 0, delivery: o.delivery || 0, roundOff: o.roundOff || 0, total: o.total,
+    paid: Object.fromEntries((o.payments || []).map((p) => [p.mode, p.amount])), sale: isSale(o), due: isSale(o) ? round2(o.total - paidOf(o)) : 0,
+    status: o.voided ? 'Cancelled' : o.status, reason: o.voided?.reason || o.cancelReason || '', billedBy: o.billedBy || '',
+  }));
+}
+
 // Star ratings between two dates: the average, how many of each, the comments and the dishes.
 export function ratingsReport(hotelId, from, to) {
   const rated = orders.filter((o) => o.rating && inRange({ ...o, date: istDate(o.rating.at) }, hotelId, from, to)).sort((a, b) => (a.rating.at < b.rating.at ? 1 : -1));

@@ -374,7 +374,7 @@ app.post('/api/orders', customer, route((req, res) => {
 
   const { items, subtotal } = readItems(body.items, hotel.id);
   if (subtotal < hotel.minOrder) fail(400, `The minimum order is ₹${hotel.minOrder}`);
-  const coupon = body.couponCode ? requireCoupon(body.couponCode, req.user.id, subtotal) : null;
+  const coupon = body.couponCode ? requireCoupon(body.couponCode, req.user.id, subtotal, body.type === 'Delivery') : null;
   const bill = computeBill({ subtotal, hotel, coupon, isDelivery: body.type === 'Delivery' });
   // If a price changed while the cart was open, say so instead of charging a different total.
   if (Number(body.expectedTotal) !== bill.total) fail(409, `The total is now ₹${bill.total}. Check your cart and place the order again.`, { code: 'total-changed' });

@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Linking, RefreshControl, View } from 'react-native';
+import { printReceipt } from './print';
+import { orderReceiptHtml } from '../shared/receipt';
 import { DONE_STATUSES, ONLINE_STEPS } from '../shared/pricing';
 import { Btn, Card, Icon, Input, Line, Notice, Row, Screen, Stars, Txt, c, dayTime, money, time } from './ui';
 
@@ -36,6 +38,7 @@ export function Order({ app, id }) {
     {o.status === 'Placed' && (!sure ? <Btn kind="ghost" title="Cancel order" onPress={() => setSure(true)} /> : <Card>{online ? <><Txt b>Where should the {money(online.amount)} go?</Txt><Btn kind="danger" busy={busy} title="Cancel, refund to wallet now" onPress={() => send('cancel', { refundTo: 'wallet' }, 'Order cancelled')} /><Btn kind="danger" busy={busy} title="Cancel, refund to card or UPI" onPress={() => send('cancel', { refundTo: 'source' }, 'Order cancelled')} /></> : <Btn kind="danger" busy={busy} title="Yes, cancel order" onPress={() => send('cancel', {}, 'Order cancelled')} />}<Btn kind="ghost" title="Keep order" onPress={() => setSure(false)} /></Card>)}
     {got && <Rate key={o.rating?.at || 'new'} o={o} send={send} busy={busy} />}
     <Card><Txt h2>Your order</Txt>{o.items.map((i, n) => <Line key={n} label={`${i.qty} ${i.name}`} value={money(i.price * i.qty)} />)}{o.discount > 0 && <Line label={`Coupon ${o.coupon}`} value={money(-o.discount)} tone="leaf" />}{o.type === 'Delivery' && <Line label="Delivery" value={o.delivery ? money(o.delivery) : 'Free'} />}{o.tax > 0 && <Line label={`GST ${o.gstRate}%`} value={money(o.tax)} />}<Line strong label="Total" value={money(o.total)} />{o.paid.map((p, n) => <Line key={n} label={`Paid ${p.mode === 'Wallet' ? 'from wallet' : p.mode === 'Online' ? 'online' : `by ${p.mode}`}`} value={money(p.amount)} />)}{!DONE_STATUSES.includes(o.status) && o.due > 0 && <Line label={`To pay by ${o.payBy === 'UPI' ? 'UPI' : 'cash'}`} value={money(o.due)} />}{o.cashback > 0 && <Line label="Cashback added to wallet" value={money(o.cashback)} tone="leaf" />}{o.address ? <Txt small style={{ marginTop: 8 }}>Deliver to: {o.address}</Txt> : null}</Card>
+    <Btn kind="ghost" icon="print-outline" title="Print order" onPress={() => printReceipt('FoodHub order', orderReceiptHtml(o)).catch(() => toast('Could not open printing. Check your print service.'))} />
     {DONE_STATUSES.includes(o.status) && <Btn title="Order again" onPress={() => reorder(o)} />}</Screen>;
 }
 function Rate({ o, send, busy }) {

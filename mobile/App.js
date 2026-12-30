@@ -23,6 +23,7 @@ function Main() {
   const [menu, setMenu] = useState({ hotels: [], foods: [] }); const [options, setOptions] = useState(null); const [loading, setLoading] = useState(true); const [problem, setProblem] = useState('');
   const [token, setToken] = useState(''); const [user, setUser] = useState(null); const [ready, setReady] = useState(false);
   const [tab, setTab] = useState('Menu'); const [stack, setStack] = useState([]); // pages opened on top of a tab
+  const [checkoutDraft, setCheckoutDraft] = useState({});
   const [cart, setCart] = useState(emptyCart); const [hotelId, setHotelId] = useState(''); const [branches, setBranches] = useState(false); const [swap, setSwap] = useState(null);
   const [said, setSaid] = useState(''); const timer = useRef();
   const toast = useCallback((text) => { setSaid(text); clearTimeout(timer.current); timer.current = setTimeout(() => setSaid(''), 3500); }, []);
@@ -61,7 +62,8 @@ function Main() {
     const food = menu.foods.find((f) => f.id === parseLineKey(key).foodId); if (!food) return false;
     if (by > 0 && count && cart.hotelId && cart.hotelId !== food.restaurantId) { setSwap({ key, by, food }); return false; }
     if (by > 0 && food.left && lines.filter((l) => l.food.id === food.id).reduce((n, l) => n + l.qty, 0) + by > food.left) { toast(`Only ${food.left} ${food.name} left`); return false; }
-    setCart((x) => { const next = { ...x.lines, [key]: Math.min(99, (x.lines[key] || 0) + by) }; if (next[key] <= 0) delete next[key]; return { ...x, hotelId: food.restaurantId, lines: next }; });
+    if (by > 0 && cart.hotelId !== food.restaurantId) setCheckoutDraft({});
+    setCart((x) => { const next = { ...x.lines, [key]: Math.min(99, (x.lines[key] || 0) + by) }; if (next[key] <= 0) delete next[key]; return Object.keys(next).length ? { ...x, hotelId: food.restaurantId, lines: next } : emptyCart; });
     return true;
   }
   function favourite(id) {
@@ -73,16 +75,16 @@ function Main() {
     const next = {}; const lost = [];
     for (const i of order.items) { const food = menu.foods.find((f) => f.id === i.id); if (!food || food.soldOut) { lost.push(i.name); continue; } const key = lineKey(i.id, { addons: (i.addons || []).map((a) => a.id).filter((id) => food.addons?.some((a) => a.id === id)), spice: i.spice, note: i.note }); next[key] = (next[key] || 0) + i.qty; }
     if (!Object.keys(next).length) { toast('None of these items is available now'); return; }
-    setCart({ ...emptyCart, hotelId: order.hotelId, lines: next, requests: order.requests || [] }); if (lost.length) toast(`Not available now: ${lost.join(', ')}`); go('Cart');
+    setCart({ ...emptyCart, hotelId: order.hotelId, lines: next, requests: order.requests || [], note: order.note || '' }); setCheckoutDraft({}); if (lost.length) toast(`Not available now: ${lost.join(', ')}`); go('Cart');
   }
   const signedIn = (r) => { saveToken(r.token); setToken(r.token); setUser(r.user); setStack((x) => x.filter((p) => p.page !== 'auth')); };
 
   const cartHotel = menu.hotels.find((h) => h.id === cart.hotelId) || hotel;
-  const app = { hotel, foods: menu.foods.filter((f) => f.restaurantId === hotel?.id), options, loading, problem, reload, user, setUser, call, lines, change, cart, setCart, emptyCart, favourite, reorder, open, back, go, toast, signOut: () => signOut(), makeKey: lineKey };
+  const app = { hotel, foods: menu.foods.filter((f) => f.restaurantId === hotel?.id), options, loading, problem, reload, user, setUser, call, lines, change, cart, setCart, emptyCart, checkoutDraft, setCheckoutDraft, favourite, reorder, open, back, go, toast, signOut: () => signOut(), makeKey: lineKey };
   const top = stack.at(-1); const needsLogin = !user && ((!top && ['Orders', 'Wallet', 'Account'].includes(tab)) || top?.page === 'auth' || top?.page === 'order');
   let page;
   if (!ready) page = <ActivityIndicator style={{ flex: 1 }} color={c.maroon} size="large" />;
-  else if (needsLogin) page = <Auth hotel={hotel} options={options} onSignedIn={signedIn} />;
+  else if (needsLogin) page = <Auth hotel={hotel} options={options} onSignedIn={signedIn} message={tab === 'Cart' ? 'Sign in to continue to payment. Your cart is saved.' : ''} />;
   else if (top?.page === 'dish') page = <Dish key={top.id} app={{ ...app, foods: menu.foods }} id={top.id} />;
   else if (top?.page === 'order') page = <Order key={top.id} app={app} id={top.id} />;
   else page = { Menu: <Menu app={app} />, Orders: <Orders app={app} />, Wallet: <Wallet app={app} />, Cart: <Cart app={{ ...app, hotel: cartHotel }} />, Account: user && <Account app={app} /> }[tab];
@@ -95,7 +97,7 @@ function Main() {
     {!!said && <View accessibilityLiveRegion="polite" style={st.toast}><Txt b tone="#fff" center>{said}</Txt></View>}
     <View style={[st.nav, { paddingBottom: inset.bottom + 4 }]}>{tabs.map(([name, icon]) => { const on = tab === name; return <Pressable key={name} accessibilityRole="tab" accessibilityState={{ selected: on }} style={st.tab} onPress={() => go(name)}><View><Icon name={on ? icon : `${icon}-outline`} size={23} color={on ? c.maroon : c.muted} />{name === 'Cart' && count > 0 && <View style={st.badge}><Txt b style={{ fontSize: 12, lineHeight: 17 }}>{count}</Txt></View>}</View><Txt small b={on} tone={on ? 'maroon' : 'muted'} style={{ fontSize: 13 }}>{name}</Txt></Pressable>; })}</View>
     {branches && <Sheet title="Choose a branch" onClose={() => setBranches(false)}>{menu.hotels.map((h) => <Btn key={h.id} kind={h.id === hotel.id ? 'main' : 'ghost'} title={h.name} onPress={() => { setHotelId(h.id); setBranches(false); }} />)}</Sheet>}
-    {swap && <Sheet title="Start a new cart?" onClose={() => setSwap(null)}><Txt>Your cart has items from {cartHotel?.name}. One order can only come from one hotel.</Txt><Btn title={`Empty cart and add ${swap.food.name}`} onPress={() => { setCart({ ...emptyCart, hotelId: swap.food.restaurantId, lines: { [swap.key]: swap.by } }); setSwap(null); }} /></Sheet>}
+    {swap && <Sheet title="Start a new cart?" onClose={() => setSwap(null)}><Txt>Your cart has items from {cartHotel?.name}. One order can only come from one hotel.</Txt><Btn title={`Empty cart and add ${swap.food.name}`} onPress={() => { setCart({ ...emptyCart, hotelId: swap.food.restaurantId, lines: { [swap.key]: swap.by } }); setCheckoutDraft({}); setSwap(null); }} /></Sheet>}
   </View>;
 }
 const st = StyleSheet.create({

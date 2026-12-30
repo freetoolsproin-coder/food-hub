@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ClipboardList, House, ShoppingBag, UserRound, WalletMinimal } from 'lucide-react';
+import { ClipboardList, House, Printer, ShoppingBag, UserRound, WalletMinimal } from 'lucide-react';
 import { apiRequest } from '../auth.js';
 import { Dialog, Empty, Notice, go, link, money, plural, useLoad, useToast } from '../ui.jsx';
 import LoginPage from '../LoginPage.jsx';
 import ProductDetails from '../ProductDetails.jsx';
+import PrinterSettings from '../PrinterSettings.jsx';
 import Home from './Home.jsx';
 import CartPage from './CartPage.jsx';
 import Orders, { TrackOrder } from './Orders.jsx';
@@ -23,7 +24,9 @@ export default function CustomerApp({ session, path }) {
   const menu = { ...live, data: live.data || saved };
   const [chosen, setChosen] = useState(() => { try { return localStorage.getItem('fh-hotel') || ''; } catch { return ''; } });
   const [cart, setCart] = useState(readCart);
+  const [checkoutDraft, setCheckoutDraft] = useState({});
   const [swap, setSwap] = useState(null);
+  const [printer, setPrinter] = useState(false);
   useEffect(() => { try { localStorage.setItem('fh-cart2', JSON.stringify(cart)); } catch { /* private window */ } }, [cart]);
   const { hotels = [], foods = [] } = menu.data || {};
   const hotel = hotels.find((h) => h.id === chosen) || hotels[0];
@@ -45,7 +48,8 @@ export default function CustomerApp({ session, path }) {
     if (!food) return;
     if (by > 0 && count && cart.hotelId && cart.hotelId !== food.restaurantId) { setSwap({ key, by, food }); return; } // one kitchen per order
     if (by > 0 && food.left && lines.filter((l) => l.food.id === food.id).reduce((n, l) => n + l.qty, 0) + by > food.left) { toast.fail(new Error(`Only ${food.left} ${food.name} left`)); return; }
-    setCart((c) => { const next = { ...c.lines, [key]: Math.min(99, (c.lines[key] || 0) + by) }; if (next[key] <= 0) delete next[key]; return { ...c, hotelId: food.restaurantId, lines: next }; });
+    if (by > 0 && cart.hotelId !== food.restaurantId) setCheckoutDraft({});
+    setCart((c) => { const next = { ...c.lines, [key]: Math.min(99, (c.lines[key] || 0) + by) }; if (next[key] <= 0) delete next[key]; return Object.keys(next).length ? { ...c, hotelId: food.restaurantId, lines: next } : emptyCart; });
   }
   function favourite(id) {
     if (!session.user) { go('login'); return; }
@@ -62,7 +66,8 @@ export default function CustomerApp({ session, path }) {
       next[key] = (next[key] || 0) + i.qty;
     }
     if (!Object.keys(next).length) { toast.fail(new Error('None of these items is available now')); return; }
-    setCart({ ...emptyCart, hotelId: order.hotelId, lines: next, requests: order.requests || [] });
+    setCart({ ...emptyCart, hotelId: order.hotelId, lines: next, requests: order.requests || [], note: order.note || '' });
+    setCheckoutDraft({});
     if (lost.length) toast.fail(new Error(`Not available now: ${lost.join(', ')}`));
     go('cart');
   }
@@ -70,10 +75,10 @@ export default function CustomerApp({ session, path }) {
   const view = path[0] || 'menu';
   const needsLogin = ['login', 'signup', 'forgot', 'reset', 'orders', 'order', 'account', 'wallet'].includes(view) || view === 'checkout';
   let page;
-  if (!session.user && needsLogin && !session.token) return <LoginPage key={view} portal="customer" brand={hotel?.name} phone={hotel?.phone} start={['signup', 'forgot', 'reset'].includes(view) ? view : 'login'} message={session.message} onSignedIn={(r) => { session.signedIn(r); if (['login', 'signup', 'forgot', 'reset'].includes(view)) go(count ? 'cart' : ''); if (view === 'checkout') go('cart'); }} />;
+  if (!session.user && needsLogin && !session.token) return <LoginPage key={view} portal="customer" brand={hotel?.name} phone={hotel?.phone} start={['signup', 'forgot', 'reset'].includes(view) ? view : 'login'} message={session.message || (view === 'checkout' ? 'Sign in to continue to payment. Your cart is saved.' : '')} onBack={view === 'checkout' ? () => go('cart') : undefined} onSignedIn={(r) => { session.signedIn(r); if (['login', 'signup', 'forgot', 'reset'].includes(view)) go(count ? 'cart' : ''); if (view === 'checkout') go('cart'); }} />;
   else if (menu.loading && !menu.data) page = <div className="skeleton home-wait" aria-label="Loading the menu"><i /><i /><i /><i /></div>;
   else if (!hotel) page = <div className="cust-page"><Empty title={menu.error ? 'The menu could not load' : 'No hotel is open for orders'}>{menu.error}</Empty><button className="btn" onClick={menu.reload}>Try again</button></div>;
-  else if (view === 'cart' || view === 'checkout') page = <CartPage {...{ session, cart, setCart, lines, subtotal, change, toast, options }} hotel={cartHotel || hotel} onPlaced={(o) => { setCart(emptyCart); menu.reload(); go(`order/${o.id}`); }} onMenuChanged={menu.reload} />;
+  else if (view === 'cart' || view === 'checkout') page = <CartPage {...{ session, cart, setCart, lines, subtotal, change, toast, options, checkoutDraft, setCheckoutDraft }} hotel={cartHotel || hotel} onPlaced={(o) => { setCart(emptyCart); setCheckoutDraft({}); menu.reload(); go(`order/${o.id}`); }} onMenuChanged={menu.reload} />;
   else if (view === 'wallet') page = session.user ? <WalletPage session={session} hotel={hotel} toast={toast} /> : <div className="cust-page"><p>Opening…</p></div>;
   else if (view === 'orders') page = <Orders session={session} onReorder={reorder} />;
   else if (view === 'order') page = <TrackOrder key={path[1]} id={path[1]} session={session} onReorder={reorder} toast={toast} />;
@@ -90,9 +95,10 @@ export default function CustomerApp({ session, path }) {
       {menu.error && menu.data && <Notice>{menu.error}</Notice>}
       <div className="view" key={view}>{page}</div>
       {count > 0 && view === 'menu' && <a className="cart-bar" href={link('cart')}><span>{plural(count, 'item')}, {money(subtotal)}</span><b>View cart</b></a>}
-      <footer className="cust-foot"><p>{hotel?.name}</p></footer>
+      <footer className="cust-foot"><p>{hotel?.name}</p><button type="button" className="btn ghost" onClick={() => setPrinter(true)}><Printer size={18} /> NGX printer</button></footer>
+      {printer && <PrinterSettings onClose={() => setPrinter(false)} />}
       <nav className="mob-nav" aria-label="Your pages">{links}</nav>
-      {swap && <Dialog title="Start a new cart?" onClose={() => setSwap(null)}><p>Your cart has items from {cartHotel?.name}. One order can only come from one hotel.</p><button className="btn full" onClick={() => { setCart({ ...emptyCart, hotelId: swap.food.restaurantId, lines: { [swap.key]: swap.by } }); setSwap(null); }}>Empty cart and add {swap.food.name}</button></Dialog>}
+      {swap && <Dialog title="Start a new cart?" onClose={() => setSwap(null)}><p>Your cart has items from {cartHotel?.name}. One order can only come from one hotel.</p><button className="btn full" onClick={() => { setCart({ ...emptyCart, hotelId: swap.food.restaurantId, lines: { [swap.key]: swap.by } }); setCheckoutDraft({}); setSwap(null); }}>Empty cart and add {swap.food.name}</button></Dialog>}
       {toast.node}
     </div>
   );
