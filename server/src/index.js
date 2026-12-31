@@ -634,6 +634,13 @@ if (!process.env.VERCEL) {
   const port = process.env.PORT || 4000;
   const host = process.env.FOODHUB_LISTEN_HOST;
   const address = host ? [port, host] : [port];
-  app.listen(...address, () => console.log(`FoodHub API running on http://${host || 'localhost'}:${port} (data: ${storage === 'database' ? 'database' : dataDir})`));
-  start().catch((error) => console.error('Database problem:', error.message));
+  const server = app.listen(...address, () => {
+    console.log(`FoodHub API running on http://${host || 'localhost'}:${port} (data: ${storage === 'database' ? 'database' : dataDir})`);
+    start().catch((error) => console.error('Database problem:', error.message));
+  });
+  server.once('error', (error) => {
+    if (error.code !== 'EADDRINUSE') throw error;
+    console.error(`FoodHub API could not start because port ${port} is already in use.`);
+    process.exitCode = 1;
+  });
 }

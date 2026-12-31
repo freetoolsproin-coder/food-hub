@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "type": "module",
   "scripts": {
-    "dev": "node --watch-path=src --watch-path=../shared src/index.js",
+    "dev": "node dev.js",
     "start": "node src/index.js",
     "import:mysql": "node src/import-mysql.js",
     "test": "node --test"
